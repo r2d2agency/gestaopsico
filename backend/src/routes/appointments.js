@@ -33,9 +33,17 @@ async function resolveProfessionalFilter(context, requestedId, req) {
 
 function appointmentBaseWhere(context, professionalId, scope) {
   if (scope === 'private') {
-    return professionalId === context.userId || ['admin', 'superadmin'].includes(context.accountRole)
-      ? { professionalId }
-      : null;
+    const canViewAll =
+      professionalId === context.userId ||
+      ['admin', 'superadmin', 'secretary', 'secretary_financial'].includes(context.accountRole);
+    if (!canViewAll) return null;
+    if (professionalId === 'all') {
+      if (!['admin', 'superadmin', 'secretary', 'secretary_financial'].includes(context.accountRole)) return null;
+      return context.organizationId
+        ? { scope: 'private', professional: { organizationId: context.organizationId } }
+        : { scope: 'private', professionalId: context.userId };
+    }
+    return { scope: 'private', professionalId };
   }
   const where = scopedWhere(context, 'agenda:read', 'clinic', {}, { clinicOrganizationFilter: false });
   if (!where) return null;
@@ -162,8 +170,38 @@ router.get('/', requireScope('private', 'clinic'), async (req, res) => {
   try {
     const { date, status, professional_id, startDate, endDate, patientId, coupleId } = req.query;
     const scope = recordScope(req, 'private');
-    const professionalId = await resolveProfessionalId(req.access, professional_id, 'agenda:read');
-    if (!professionalId) return res.status(403).json({ error: 'Profissional fora da organização ou sem permissão' });
+    const isPrivileged = ['admin', 'superadmin', 'secretary', 'secretary_financial'].includes(req.access.accountRole)
+      || ['admin', 'superadmin', 'secretary', 'secretary_financial'].includes(req.access.role);
+    const requestedProfessionalId = professional_id || req.query?.professionalId;
+    let professionalId = req.access.userId;
+    if (requestedProfessionalId === 'all') {
+      if (!isPrivileged) {
+        return res.status(403).json({ error: 'Sem permissão para listar todas as agendas' });
+      }
+      professionalId = 'all';
+    } else if (requestedProfessionalId) {
+      if (isPrivileged) {
+        if (requestedProfessionalId !== req.access.userId) {
+          const prof = await prisma.user.findFirst({
+            where: {
+              id: requestedProfessionalId,
+              status: 'active',
+              ...(req.access.organizationId ? { organizationId: req.access.organizationId } : {}),
+            },
+            select: { id: true },
+          });
+          if (!prof) return res.status(403).json({ error: 'Profissional fora da organização ou sem permissão' });
+        }
+        professionalId = requestedProfessionalId;
+      } else {
+        const resolved = await resolveProfessionalId(req.access, requestedProfessionalId, 'agenda:read');
+        if (!resolved) return res.status(403).json({ error: 'Profissional fora da organização ou sem permissão' });
+        professionalId = resolved;
+      }
+    } else if (isPrivileged) {
+      // Secretária/admin sem filtro vê todas as agendas da organização
+      professionalId = 'all';
+    }
     const where = appointmentBaseWhere(req.access, professionalId, scope);
     if (!where) return res.status(403).json({ error: 'Sem permissão para este escopo' });
     if (status) where.status = status;
@@ -204,7 +242,7 @@ router.get('/:id', async (req, res) => {
     });
     if (!appointment) return res.status(404).json({ error: 'Consulta não encontrada' });
     const allowed = appointment.scope === 'private'
-      ? appointment.professionalId === req.access.userId || ['admin', 'superadmin'].includes(req.access.accountRole)
+      ? appointment.professionalId === req.access.userId || ['admin', 'superadmin', 'secretary', 'secretary_financial'].includes(req.access.accountRole)
       : canAccessScope(req.access, 'agenda:read', appointment.scope)
         && (!req.access.organizationId || appointment.professional.organizationId === req.access.organizationId);
     if (!allowed) return res.status(404).json({ error: 'Consulta não encontrada' });
@@ -331,7 +369,7 @@ router.put('/:id', async (req, res) => {
     });
     if (!existing) return res.status(404).json({ error: 'Consulta não encontrada' });
     const allowed = existing.scope === 'private'
-      ? existing.professionalId === req.access.userId || ['admin', 'superadmin'].includes(req.access.accountRole)
+      ? existing.professionalId === req.access.userId || ['admin', 'superadmin', 'secretary', 'secretary_financial'].includes(req.access.accountRole)
       : canAccessScope(req.access, 'agenda:manage', existing.scope)
         && (!req.access.organizationId || existing.professional.organizationId === req.access.organizationId);
     if (!allowed) return res.status(404).json({ error: 'Consulta não encontrada' });
@@ -385,7 +423,7 @@ async function assertAppointmentOwnership(context, id, capability) {
   });
   if (!appointment) return null;
   const allowed = appointment.scope === 'private'
-    ? appointment.professionalId === context.userId || ['admin', 'superadmin'].includes(context.accountRole)
+    ? appointment.professionalId === context.userId || ['admin', 'superadmin', 'secretary', 'secretary_financial'].includes(context.accountRole)
     : canAccessScope(context, capability || 'agenda:manage', appointment.scope)
       && (!context.organizationId || appointment.professional.organizationId === context.organizationId);
   return allowed ? appointment : null;

@@ -140,7 +140,7 @@ export default function Agenda() {
   
   const { user } = useAuth();
   const role = user?.role || "professional";
-  const isSecretary = role === "secretary";
+  const isSecretary = role === "secretary" || role === "secretary_financial";
   const isAdmin = role === "admin" || role === "superadmin";
   const canCreateForOthers = isSecretary || isAdmin;
 
@@ -154,6 +154,12 @@ export default function Agenda() {
     recurrenceDuration?: '1m' | '2m';
   }>({ ...emptyConsulta, recurring: false, recurrenceFrequency: 'weekly', recurrenceDuration: '1m' });
   const [selectedProfessional, setSelectedProfessional] = useState("");
+
+  useEffect(() => {
+    if (canCreateForOthers && !selectedProfessional) {
+      setSelectedProfessional("all");
+    }
+  }, [canCreateForOthers, selectedProfessional]);
 
   useEffect(() => {
     if (patientIdParam) {

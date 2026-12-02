@@ -311,10 +311,13 @@ router.post('/', requireScope('private', 'clinic'), async (req, res) => {
     }
     const data = mapInput(req.body);
     data.scope = scope;
+    const isSecretary = ['secretary', 'secretary_financial'].includes(req.access.accountRole);
     if (req.body.professional_id) {
       const professionalId = await resolveProfessionalId(req.access, req.body.professional_id, 'patient:manage');
       if (!professionalId) return res.status(403).json({ error: 'Profissional fora da organização ou sem permissão' });
       data.professionalId = professionalId;
+    } else if (isSecretary) {
+      return res.status(400).json({ error: 'Selecione o psicólogo responsável pelo paciente' });
     } else {
       data.professionalId = req.access.userId;
     }
