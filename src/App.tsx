@@ -97,7 +97,7 @@ const App = () => (
             {/* App normal (professional) */}
             <Route element={<ProtectedRoute><AppLayout /></ProtectedRoute>}>
               <Route path="/dashboard" element={<Dashboard />} />
-              <Route path="/pacientes" element={<Pacientes />} />
+              <Route path="/pacientes" element={<ProtectedRoute allowedRoles={["admin", "professional", "psychologist", "secretary", "secretary_financial", "superadmin"]}><Pacientes /></ProtectedRoute>} />
               <Route path="/agenda" element={<Agenda />} />
               <Route path="/financeiro" element={<FinanceiroCompleto />} />
               <Route path="/assistente-ia" element={<AiAssistant />} />
@@ -109,7 +109,7 @@ const App = () => (
               <Route path="/testes" element={<TestManager />} />
               <Route path="/casais" element={<CasaisPage />} />
               <Route path="/recursos" element={<RecursosPage />} />
-              <Route path="/prontuarios" element={<Prontuarios />} />
+              <Route path="/prontuarios" element={<ProtectedRoute allowedRoles={["admin", "professional", "psychologist", "superadmin"]}><Prontuarios /></ProtectedRoute>} />
               <Route path="/clinica" element={<ProtectedRoute allowedRoles={["admin", "professional", "superadmin"]}><Clinica /></ProtectedRoute>} />
               <Route path="/repasses" element={<ProtectedRoute allowedRoles={["admin", "financial", "superadmin"]}><Repasses /></ProtectedRoute>} />
               <Route path="/auditoria" element={<ProtectedRoute allowedRoles={["admin", "superadmin"]}><Auditoria /></ProtectedRoute>} />

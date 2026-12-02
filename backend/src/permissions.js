@@ -37,7 +37,7 @@ function hasCapability(role, capability, permissions = []) {
   if (!CAPABILITIES[capability]) return false;
   if (CAPABILITIES[capability].includes(normalized)) return true;
   if (normalized === 'secretary_financial') {
-    return ['finance:read', 'finance:manage', 'agenda:read', 'agenda:manage', 'patient:read'].includes(capability);
+    return ['finance:read', 'finance:manage', 'agenda:read', 'agenda:manage', 'patient:read', 'patient:manage'].includes(capability);
   }
   return permissions.includes(capability);
 }

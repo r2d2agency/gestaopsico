@@ -58,9 +58,9 @@ function createAccessService(prisma = defaultPrisma) {
       if (link) return patient;
     }
 
-    if (!hasPermission(context, 'patient:read') || context.role === 'secretary') return null;
+    if (!hasPermission(context, 'patient:read')) return null;
     if (patient.professionalId === context.userId) return patient;
-    return ['admin', 'superadmin', 'financial', 'supervisor'].includes(context.role) ? patient : null;
+    return ['admin', 'superadmin', 'financial', 'supervisor', 'secretary', 'secretary_financial'].includes(context.role) ? patient : null;
   }
 
   async function canAccessAppointment(context, appointmentId, capability = 'agenda:read') {

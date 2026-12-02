@@ -29,8 +29,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/hooks/use-toast";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { patientPortalApi, orgSettingsApi } from "@/lib/portalApi";
-import { pacientesApi, type Patient } from "@/lib/api";
+import { apiRequest, pacientesApi, type Patient } from "@/lib/api";
 import { useNavigate } from "react-router-dom";
+import { useAuth } from "@/contexts/AuthContext";
 
 // CPF validation (client-side)
 function isValidCPF(cpf: string): boolean {
@@ -85,6 +86,8 @@ const emptyForm = (): Partial<Patient> => ({
 export default function Pacientes() {
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const isSecretary = user?.role === "secretary" || user?.role === "secretary_financial";
   const [search, setSearch] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -99,6 +102,12 @@ export default function Pacientes() {
   const [cpfStatus, setCpfStatus] = useState<"idle" | "valid" | "invalid" | "exists" | "checking">("idle");
   const [cepLoading, setCepLoading] = useState(false);
   const [cepFound, setCepFound] = useState(false);
+
+  const { data: professionals = [] } = useQuery<any[]>({
+    queryKey: ["professionals"],
+    queryFn: () => apiRequest<any[]>("/settings/professionals"),
+    enabled: isSecretary,
+  });
 
   const { data: patients = [], isLoading, isError, error } = usePatients(search || undefined);
   const createPatient = useCreatePatient();
@@ -204,15 +213,23 @@ export default function Pacientes() {
       return;
     }
 
+    const payload = { ...form };
+    if (isSecretary) {
+      if (!payload.professional_id) {
+        toast({ title: "Selecione o psicólogo responsável", variant: "destructive" });
+        return;
+      }
+    }
+
     if (editingId) {
-      updatePatient.mutate({ id: editingId, data: form }, {
+      updatePatient.mutate({ id: editingId, data: payload }, {
         onSuccess: () => {
           setDialogOpen(false);
           setEditingId(null);
         },
       });
     } else {
-      createPatient.mutate(form, {
+      createPatient.mutate(payload, {
         onSuccess: () => {
           setForm(emptyForm());
           setDialogOpen(false);
@@ -398,9 +415,11 @@ export default function Pacientes() {
                         <DropdownMenuItem onClick={() => openBilling(p)}>
                           <DollarSign className="w-4 h-4 mr-2" />Cobrança e Notificação
                         </DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => navigate(`/prontuarios?patientId=${p.id}`)}>
-                          <FileText className="w-4 h-4 mr-2" />Prontuários
-                        </DropdownMenuItem>
+                        {!isSecretary && (
+                          <DropdownMenuItem onClick={() => navigate(`/prontuarios?patientId=${p.id}`)}>
+                            <FileText className="w-4 h-4 mr-2" />Prontuários
+                          </DropdownMenuItem>
+                        )}
                         <DropdownMenuSeparator />
                         <DropdownMenuItem className="text-destructive" onClick={() => setDeleteId(p.id)}>
                           <Trash2 className="w-4 h-4 mr-2" />Excluir
@@ -442,6 +461,25 @@ export default function Pacientes() {
                   <Label>Apelido</Label>
                   <Input value={form.nickname || ""} onChange={e => set("nickname", e.target.value)} placeholder="Como prefere ser chamado(a)" />
                 </div>
+                {isSecretary && (
+                  <div className="col-span-2">
+                    <Label>Psicólogo Responsável *</Label>
+                    <Select
+                      value={(form as any).professional_id || ""}
+                      onValueChange={(v) => set("professional_id" as any, v)}
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder="Selecione o psicólogo" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {(Array.isArray(professionals) ? professionals : []).map((p: any) => (
+                          <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <p className="text-xs text-muted-foreground mt-1">A secretária vincula o paciente ao psicólogo responsável.</p>
+                  </div>
+                )}
                 <div>
                   <Label>CPF</Label>
                   <div className="relative">

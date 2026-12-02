@@ -21,7 +21,7 @@ async function assertPatientOwnership(context, id, capability = 'patient:read') 
   if (!patient) return null;
   if (patient.scope === 'private') {
     if (patient.professionalId === context.userId) return patient;
-    if (['admin', 'superadmin'].includes(context.accountRole)) return patient;
+    if (['admin', 'superadmin', 'secretary', 'secretary_financial'].includes(context.accountRole)) return patient;
     return null;
   }
   if (!canAccessScope(context, capability, patient.scope)) return null;
@@ -337,6 +337,11 @@ router.put('/:id', async (req, res) => {
     const data = mapInput(req.body);
     const existing = await assertPatientOwnership(req.access, req.params.id, 'patient:manage');
     if (!existing) return res.status(404).json({ error: 'Paciente não encontrado' });
+    if (req.body.professional_id) {
+      const professionalId = await resolveProfessionalId(req.access, req.body.professional_id, 'patient:manage');
+      if (!professionalId) return res.status(403).json({ error: 'Profissional fora da organização ou sem permissão' });
+      data.professionalId = professionalId;
+    }
     const updated = await prisma.patient.update({ where: { id: existing.id }, data });
     await logAudit(req, 'patient.updated', 'Patient', existing.id, { scope: existing.scope });
     res.json(mapPatient(updated));
