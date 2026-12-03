@@ -58,7 +58,7 @@ export interface PayoutRun {
 export const payoutsApi = {
   listAgreements: (professionalId?: string) =>
     apiRequest(`/payouts/agreements${professionalId ? `?professionalId=${professionalId}` : ""}`),
-  createAgreement: (data: { professionalId: string; ruleType: string; fixedAmount?: number | null; percentage?: number | null; effectiveFrom: string; effectiveUntil?: string | null; notes?: string | null }) =>
+  createAgreement: (data: { professionalId: string; patientId?: string | null; ruleType: string; fixedAmount?: number | null; percentage?: number | null; effectiveFrom: string; effectiveUntil?: string | null; notes?: string | null }) =>
     apiRequest("/payouts/agreements", { method: "POST", body: data }),
   generateRun: (month: string, notes?: string) => apiRequest<PayoutRun>("/payouts/runs", { method: "POST", body: { month, notes } }),
   listRuns: () => apiRequest<PayoutRun[]>("/payouts/runs"),

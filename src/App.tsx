@@ -99,7 +99,7 @@ const App = () => (
               <Route path="/dashboard" element={<Dashboard />} />
               <Route path="/pacientes" element={<ProtectedRoute allowedRoles={["admin", "professional", "psychologist", "secretary", "secretary_financial", "superadmin"]}><Pacientes /></ProtectedRoute>} />
               <Route path="/agenda" element={<Agenda />} />
-              <Route path="/financeiro" element={<FinanceiroCompleto />} />
+              <Route path="/financeiro" element={<ProtectedRoute allowedRoles={["admin", "professional", "psychologist", "secretary", "secretary_financial", "financial", "superadmin"]}><FinanceiroCompleto /></ProtectedRoute>} />
               <Route path="/assistente-ia" element={<AiAssistant />} />
               <Route path="/secretaria-ia" element={<SecretarySettings />} />
               <Route path="/notificacoes" element={<Notifications />} />

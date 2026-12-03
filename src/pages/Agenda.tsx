@@ -94,11 +94,18 @@ const PROFESSIONAL_COLORS = [
   { bg: "bg-indigo-500/10", border: "border-l-indigo-500", text: "text-indigo-700", dot: "bg-indigo-500" },
 ];
 
-function getProfessionalColor(professionalId: string, profMap: Map<string, number>) {
-  if (!profMap.has(professionalId)) {
-    profMap.set(professionalId, profMap.size);
-  }
-  return PROFESSIONAL_COLORS[profMap.get(professionalId)! % PROFESSIONAL_COLORS.length];
+function stableProfessionalColorIndex(id: string) {
+  let hash = 0;
+  for (let i = 0; i < id.length; i += 1) hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
+  return hash % PROFESSIONAL_COLORS.length;
+}
+
+function getProfessionalColor(professionalId: string) {
+  return PROFESSIONAL_COLORS[stableProfessionalColorIndex(professionalId)];
+}
+
+function getAppointmentProfessional(apt: any, professionalsById?: Map<string, any>) {
+  return apt?.professional || (apt?.professionalId && professionalsById ? professionalsById.get(apt.professionalId) : null);
 }
 
 function getDateKey(value?: string | Date | null) {
@@ -148,11 +155,12 @@ export default function Agenda() {
   const [viewMode, setViewMode] = useState<ViewMode>("week");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [blockOpen, setBlockOpen] = useState(false);
-  const [form, setForm] = useState<Partial<Consulta> & { 
-    recurring?: boolean; 
-    recurrenceFrequency?: 'weekly' | 'biweekly'; 
+  const [form, setForm] = useState<Partial<Consulta> & {
+    recurring?: boolean;
+    recurrenceFrequency?: 'weekly' | 'biweekly';
     recurrenceDuration?: '1m' | '2m';
-  }>({ ...emptyConsulta, recurring: false, recurrenceFrequency: 'weekly', recurrenceDuration: '1m' });
+    secretary_note?: string;
+  }>({ ...emptyConsulta, recurring: false, recurrenceFrequency: 'weekly', recurrenceDuration: '1m', secretary_note: "" });
   const [selectedProfessional, setSelectedProfessional] = useState("");
 
   useEffect(() => {
@@ -215,9 +223,8 @@ export default function Agenda() {
   }, [selectedDate, viewMode, dateStr, pipelineFilter, pipelineCustomStart, pipelineCustomEnd]);
 
   const { data: professionals = [] } = useQuery<any[]>({
-    queryKey: ["professionals"],
+    queryKey: ["professionals-calendar"],
     queryFn: () => apiRequest<any[]>("/settings/professionals"),
-    enabled: canCreateForOthers,
   });
 
   const { data: orgSettings } = useQuery({
@@ -238,18 +245,11 @@ export default function Agenda() {
   }
   const { data: appointments = [], isLoading } = useAppointments(queryParams);
 
-  const professionalColorMap = useMemo(() => {
-    const map = new Map<string, number>();
-    if (Array.isArray(professionals)) {
-      professionals.forEach((p: any, i: number) => map.set(p.id, i));
-    }
-    appointments.forEach((apt: any) => {
-      if (apt.professionalId && !map.has(apt.professionalId)) {
-        map.set(apt.professionalId, map.size);
-      }
-    });
-    return map;
-  }, [professionals, appointments]);
+  const professionalIdsInView = useMemo(() => {
+    const ids = new Set<string>();
+    appointments.forEach((apt: any) => { if (apt.professionalId) ids.add(apt.professionalId); });
+    return Array.from(ids);
+  }, [appointments]);
 
   const { data: couples = [] } = useQuery<Casal[]>({
     queryKey: ["couples"],
@@ -369,6 +369,7 @@ export default function Agenda() {
       value: viewApt.value || 0,
       mode: viewApt.mode || "in_person",
       notes: viewApt.notes || "",
+      secretary_note: viewApt.secretary_note || viewApt.secretaryNote || "",
       status: viewApt.status || "scheduled",
     });
     setEditMode(true);
@@ -614,7 +615,7 @@ export default function Agenda() {
           selectedDate={selectedDate}
           aptsByDate={aptsByDate}
           onSelectDate={(d) => { setSelectedDate(d); setViewMode("day"); }}
-          professionalColorMap={professionalColorMap}
+          professionalsById={professionalsById}
           showProfessionalColors={canCreateForOthers}
         />
       ) : viewMode === "week" ? (
@@ -626,16 +627,16 @@ export default function Agenda() {
           onCreateAtSlot={openScheduleDialog}
           onSelectApt={openViewDialog}
           businessHours={businessHours}
-          professionalColorMap={professionalColorMap}
+          professionalIdsInView={professionalIdsInView}
           showProfessionalColors={canCreateForOthers}
           professionals={professionals}
+          professionalsById={professionalsById}
         />
       ) : viewMode === "pipeline" ? (
         <PipelineView
           selectedDate={selectedDate}
           appointments={pipelineAppointments}
           professionalsById={professionalsById}
-          professionalColorMap={professionalColorMap}
           showProfessionalColors={canCreateForOthers}
           pipelineFilter={pipelineFilter}
           onFilterChange={setPipelineFilter}
@@ -653,7 +654,7 @@ export default function Agenda() {
           onCreateAtSlot={(time) => openScheduleDialog(selectedDate, time)}
           onSelectApt={openViewDialog}
           businessHours={businessHours}
-          professionalColorMap={professionalColorMap}
+          professionalsById={professionalsById}
           showProfessionalColors={canCreateForOthers}
         />
       )}
@@ -671,6 +672,7 @@ export default function Agenda() {
                 <Select value={selectedProfessional} onValueChange={setSelectedProfessional}>
                   <SelectTrigger><SelectValue placeholder="Selecione o profissional" /></SelectTrigger>
                   <SelectContent>
+                    <SelectItem value="all">Todos (visão consolidada)</SelectItem>
                     {(Array.isArray(professionals) ? professionals : []).map((p: any) => (
                       <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
                     ))}
@@ -750,6 +752,16 @@ export default function Agenda() {
               <Label>Observações</Label>
               <Textarea value={form.notes || ""} onChange={e => set("notes", e.target.value)} placeholder="Notas sobre a consulta..." />
             </div>
+            {(isSecretary || isAdmin) && (
+              <div>
+                <Label>Nota para o psicólogo (visível na agenda)</Label>
+                <Textarea
+                  value={(form as any).secretary_note || ""}
+                  onChange={e => setForm(prev => ({ ...prev, secretary_note: e.target.value }))}
+                  placeholder="Ex.: paciente pediu encaixe, chegou atrasado, ligar antes..."
+                />
+              </div>
+            )}
 
             <div className="pt-4 border-t space-y-4">
               <div className="flex items-center space-x-2">
@@ -984,6 +996,14 @@ export default function Agenda() {
                   <p className="text-sm text-foreground bg-muted/50 rounded-lg p-3">{viewApt.notes}</p>
                 </div>
               )}
+              {(viewApt.secretary_note || viewApt.secretaryNote) && (
+                <div className="space-y-1">
+                  <p className="text-xs text-muted-foreground">Nota da secretaria</p>
+                  <p className="text-sm text-foreground bg-amber-500/10 border border-amber-500/20 rounded-lg p-3">
+                    {viewApt.secretary_note || viewApt.secretaryNote}
+                  </p>
+                </div>
+              )}
               {viewApt.type !== "blocked" && (viewApt.status === "scheduled" || viewApt.status === "confirmed" || viewApt.status === "pending") && (
                 <div className="grid grid-cols-2 gap-2 mt-4">
                   <Button
@@ -1133,6 +1153,16 @@ export default function Agenda() {
                 <Label>Observações</Label>
                 <Textarea value={editApt.notes || ""} onChange={e => setEditApt(prev => prev ? { ...prev, notes: e.target.value } : prev)} placeholder="Notas..." />
               </div>
+              {(isSecretary || isAdmin) && (
+                <div>
+                  <Label>Nota da secretaria para o psicólogo</Label>
+                  <Textarea
+                    value={editApt.secretary_note || ""}
+                    onChange={e => setEditApt(prev => prev ? { ...prev, secretary_note: e.target.value } : prev)}
+                    placeholder="Nota interna da secretaria..."
+                  />
+                </div>
+              )}
               <DialogFooter>
                 <Button variant="outline" onClick={() => { setEditMode(false); setEditApt(null); }}>Voltar</Button>
                 <Button onClick={handleEditSave} disabled={updateMutation.isPending}>
@@ -1148,11 +1178,10 @@ export default function Agenda() {
   );
 }
 
-function PipelineView({ selectedDate, appointments, professionalsById, professionalColorMap, showProfessionalColors, pipelineFilter, onFilterChange, customStart, customEnd, onCustomStartChange, onCustomEndChange, onSelectApt }: {
+function PipelineView({ selectedDate, appointments, professionalsById, showProfessionalColors, pipelineFilter, onFilterChange, customStart, customEnd, onCustomStartChange, onCustomEndChange, onSelectApt }: {
   selectedDate: Date;
   appointments: any[];
   professionalsById: Map<string, any>;
-  professionalColorMap: Map<string, number>;
   showProfessionalColors: boolean;
   pipelineFilter: PipelineFilter;
   onFilterChange: (f: PipelineFilter) => void;
@@ -1253,7 +1282,7 @@ function PipelineView({ selectedDate, appointments, professionalsById, professio
                     ? apt.professional
                     : (apt.professionalId ? professionalsById.get(apt.professionalId) : null);
                   const proColor = showProfessionalColors && apt.professionalId
-                    ? getProfessionalColor(apt.professionalId, professionalColorMap)
+                    ? getProfessionalColor(apt.professionalId)
                     : null;
 
                   return (
@@ -1305,11 +1334,11 @@ function PipelineView({ selectedDate, appointments, professionalsById, professio
   );
 }
 
-function MonthView({ selectedDate, aptsByDate, onSelectDate, professionalColorMap, showProfessionalColors }: {
+function MonthView({ selectedDate, aptsByDate, onSelectDate, professionalsById, showProfessionalColors }: {
   selectedDate: Date;
   aptsByDate: Record<string, any[]>;
   onSelectDate: (d: Date) => void;
-  professionalColorMap: Map<string, number>;
+  professionalsById: Map<string, any>;
   showProfessionalColors: boolean;
 }) {
   const monthStart = startOfMonth(selectedDate);
@@ -1351,7 +1380,7 @@ function MonthView({ selectedDate, aptsByDate, onSelectDate, professionalColorMa
                 {apts.slice(0, 3).map((apt: any, j: number) => {
                   const aptStatus = apt.type === "blocked" ? "blocked" : apt.status;
                   const proColor = showProfessionalColors && apt.professionalId
-                    ? getProfessionalColor(apt.professionalId, professionalColorMap)
+                    ? getProfessionalColor(apt.professionalId)
                     : null;
                   return (
                     <div key={j} className={cn(
@@ -1377,7 +1406,7 @@ function MonthView({ selectedDate, aptsByDate, onSelectDate, professionalColorMa
   );
 }
 
-function WeekView({ selectedDate, aptsByDate, onSelectDate, onAttend, onCreateAtSlot, onSelectApt, businessHours, professionalColorMap, showProfessionalColors, professionals = [] }: {
+function WeekView({ selectedDate, aptsByDate, onSelectDate, onAttend, onCreateAtSlot, onSelectApt, businessHours, professionalIdsInView, showProfessionalColors, professionals = [], professionalsById }: {
   selectedDate: Date;
   aptsByDate: Record<string, any[]>;
   onSelectDate: (d: Date) => void;
@@ -1385,9 +1414,10 @@ function WeekView({ selectedDate, aptsByDate, onSelectDate, onAttend, onCreateAt
   onCreateAtSlot: (date: Date, time: string) => void;
   onSelectApt: (apt: any) => void;
   businessHours: number[];
-  professionalColorMap: Map<string, number>;
+  professionalIdsInView: string[];
   showProfessionalColors: boolean;
   professionals?: any[];
+  professionalsById: Map<string, any>;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const weekStart = startOfWeek(selectedDate, { weekStartsOn: 1 });
@@ -1406,13 +1436,13 @@ function WeekView({ selectedDate, aptsByDate, onSelectDate, onAttend, onCreateAt
 
   return (
     <div className="bg-card rounded-xl border border-border overflow-hidden">
-      {showProfessionalColors && professionalColorMap.size > 1 && (
+      {showProfessionalColors && professionalIdsInView.length > 1 && (
         <div className="flex items-center gap-3 px-3 py-2 border-b border-border bg-muted/30 flex-wrap">
           <span className="text-[10px] font-medium text-muted-foreground">Profissionais:</span>
-          {Array.from(professionalColorMap.entries()).map(([profId, idx]) => {
-            const color = PROFESSIONAL_COLORS[idx % PROFESSIONAL_COLORS.length];
+          {professionalIdsInView.map((profId) => {
+            const color = getProfessionalColor(profId);
             const prof = professionals.find((p: any) => p.id === profId);
-            const name = prof?.name || `Prof. ${idx + 1}`;
+            const name = prof?.name || `Profissional`;
             return (
               <span key={profId} className="flex items-center gap-1 text-[10px]">
                 <span className={cn("w-2.5 h-2.5 rounded-full", color.dot)} />
@@ -1479,28 +1509,46 @@ function WeekView({ selectedDate, aptsByDate, onSelectDate, onAttend, onCreateAt
                         Clique para agendar
                       </div>
                     )}
-                    {hourApts.map((apt: any, j: number) => {
-                      const aptStatus = apt.type === "blocked" ? "blocked" : apt.status;
-                      const proColor = showProfessionalColors && apt.professionalId
-                        ? getProfessionalColor(apt.professionalId, professionalColorMap)
-                        : null;
-                      return (
-                        <div
-                          key={j}
-                          onClick={(e) => { e.stopPropagation(); onSelectApt(apt); }}
-                          className={cn(
-                            "text-[10px] px-1.5 py-1 rounded border-l-2 mb-0.5 truncate cursor-pointer hover:opacity-80",
-                            proColor
-                              ? `${proColor.bg} ${proColor.border}`
-                              : statusBgColors[aptStatus] || "bg-muted border-l-muted-foreground"
-                          )}
-                          title={`${apt.time} - ${apt.type === "blocked" ? apt.notes || "Bloqueado" : apt.patient?.name || "—"}`}
-                        >
-                          <span className="font-medium">{apt.time}</span>{" "}
-                          {apt.type === "blocked" ? "Bloq." : apt.patient?.name?.split(" ")[0] || "—"}
-                        </div>
-                      );
-                    })}
+                    <div className={cn("flex gap-0.5", hourApts.length > 1 ? "items-stretch" : "")}>
+                      {hourApts.map((apt: any) => {
+                        const aptStatus = apt.type === "blocked" ? "blocked" : apt.status;
+                        const proColor = showProfessionalColors && apt.professionalId ? getProfessionalColor(apt.professionalId) : null;
+                        const prof = getAppointmentProfessional(apt, professionalsById);
+                        const secretaryNote = apt.secretary_note || apt.secretaryNote;
+                        const title = [
+                          apt.time,
+                          apt.type === "blocked" ? (apt.notes || "Bloqueado") : (apt.patient?.name || "—"),
+                          prof?.name ? `• ${prof.name}` : "",
+                          secretaryNote ? `• Nota: ${secretaryNote}` : "",
+                        ].filter(Boolean).join(" ");
+                        return (
+                          <div
+                            key={apt.id}
+                            onClick={(e) => { e.stopPropagation(); onSelectApt(apt); }}
+                            className={cn(
+                              "group relative text-[10px] px-1.5 py-1 rounded border-l-2 mb-0.5 cursor-pointer hover:opacity-90 min-w-0 flex-1",
+                              proColor ? `${proColor.bg} ${proColor.border}` : statusBgColors[aptStatus] || "bg-muted border-l-muted-foreground"
+                            )}
+                            title={title}
+                          >
+                            <div className="truncate">
+                              <span className="font-medium">{apt.time}</span>{" "}
+                              {apt.type === "blocked" ? "Bloq." : apt.patient?.name?.split(" ")[0] || "—"}
+                            </div>
+                            {showProfessionalColors && prof?.name && (
+                              <div className={cn("truncate text-[9px]", proColor?.text || "text-muted-foreground")}>{prof.name.split(" ")[0]}</div>
+                            )}
+                            {secretaryNote && <div className="truncate text-[9px] text-amber-700">Nota: {secretaryNote}</div>}
+                            <div className="pointer-events-none absolute left-0 top-full z-30 hidden w-56 rounded-md border bg-popover p-2 text-[11px] text-popover-foreground shadow-md group-hover:block">
+                              <p className="font-medium">{apt.type === "blocked" ? (apt.notes || "Bloqueado") : (apt.patient?.name || "Paciente")}</p>
+                              <p className="text-muted-foreground">{apt.time} · {apt.duration}min · {statusLabels[aptStatus] || aptStatus}</p>
+                              {prof?.name && <p className="text-muted-foreground">Profissional: {prof.name}</p>}
+                              {secretaryNote && <p className="mt-1 text-amber-700">Nota da secretaria: {secretaryNote}</p>}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
                 );
               })}
@@ -1512,14 +1560,14 @@ function WeekView({ selectedDate, aptsByDate, onSelectDate, onAttend, onCreateAt
   );
 }
 
-function DayView({ selectedDate, appointments, onAttend, onCreateAtSlot, onSelectApt, businessHours, professionalColorMap, showProfessionalColors }: {
+function DayView({ selectedDate, appointments, onAttend, onCreateAtSlot, onSelectApt, businessHours, professionalsById, showProfessionalColors }: {
   selectedDate: Date;
   appointments: any[];
   onAttend: (id: string) => void;
   onCreateAtSlot: (time: string) => void;
   onSelectApt: (apt: any) => void;
   businessHours: number[];
-  professionalColorMap: Map<string, number>;
+  professionalsById: Map<string, any>;
   showProfessionalColors: boolean;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -1568,8 +1616,10 @@ function DayView({ selectedDate, appointments, onAttend, onCreateAtSlot, onSelec
                   const aptStatus = apt.type === "blocked" ? "blocked" : apt.status;
                   const patientName = apt.patient?.name || (apt.type === "blocked" ? apt.notes || "Bloqueado" : "Paciente");
                   const proColor = showProfessionalColors && apt.professionalId
-                    ? getProfessionalColor(apt.professionalId, professionalColorMap)
+                    ? getProfessionalColor(apt.professionalId)
                     : null;
+                  const prof = getAppointmentProfessional(apt, professionalsById);
+                  const secretaryNote = apt.secretary_note || apt.secretaryNote;
                   return (
                     <motion.div
                       key={apt.id}
@@ -1597,7 +1647,7 @@ function DayView({ selectedDate, appointments, onAttend, onCreateAtSlot, onSelec
                             ) : patientName}
                           </p>
                           {apt.type !== "blocked" && (
-                            <div className="flex items-center gap-2 mt-0.5">
+                            <div className="flex items-center gap-2 mt-0.5 flex-wrap">
                               <span className={cn("text-[10px] px-1.5 py-0.5 rounded-full",
                                 apt.type === "couple" ? "bg-primary/10 text-primary" : "bg-secondary text-secondary-foreground"
                               )}>
@@ -1607,12 +1657,17 @@ function DayView({ selectedDate, appointments, onAttend, onCreateAtSlot, onSelec
                                 {apt.mode === "video" ? <Video className="w-3 h-3" /> : <MapPin className="w-3 h-3" />}
                                 {apt.mode === "video" ? "Online" : "Presencial"}
                               </span>
-                              {showProfessionalColors && proColor && apt.professional?.name && (
+                              {showProfessionalColors && proColor && prof?.name && (
                                 <span className={cn("text-[10px] px-1.5 py-0.5 rounded-full font-medium", proColor.bg, proColor.text)}>
-                                  {apt.professional.name.split(" ")[0]}
+                                  {prof.name}
                                 </span>
                               )}
                             </div>
+                          )}
+                          {secretaryNote && (
+                            <p className="text-[10px] mt-1 text-amber-700 bg-amber-500/10 rounded px-1.5 py-0.5 inline-block">
+                              Nota secretaria: {secretaryNote}
+                            </p>
                           )}
                         </div>
                       </div>

@@ -22,8 +22,8 @@ const CAPABILITIES = {
   'patient:manage': [...OWNER_ROLES, 'secretary', 'professional', 'supervisor'],
   'record:read': CLINICAL_READ_ROLES,
   'record:write': CLINICAL_WRITE_ROLES,
-  'finance:read': [...OWNER_ROLES, 'financial', 'professional', 'superadmin'],
-  'finance:manage': FINANCE_MANAGE_ROLES,
+  'finance:read': [...OWNER_ROLES, 'financial', 'professional', 'secretary', 'superadmin'],
+  'finance:manage': [...FINANCE_MANAGE_ROLES, 'secretary'],
   'payout:manage': [...OWNER_ROLES, 'financial', 'superadmin'],
   'audit:read': [...OWNER_ROLES, 'superadmin'],
 };

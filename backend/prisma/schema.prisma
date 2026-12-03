@@ -289,6 +289,7 @@ model Patient {
   clinicLinks        PatientClinicLink[]
   invoices           Invoice[]
   payoutItems        PayoutItem[]
+  compensationAgreements CompensationAgreement[] @relation("compensationPatient")
 
   @@unique([cpf, professionalId])
   @@index([scope])
@@ -350,6 +351,7 @@ model Appointment {
   importBatchId   String?  @map("import_batch_id") @db.Uuid
   importBatch     ImportBatch? @relation(fields: [importBatchId], references: [id])
   notes          String?
+  secretaryNote  String?        @map("secretary_note")
   createdAt      DateTime       @default(now()) @map("created_at")
   records        Record[]
   transcriptions Transcription[]
@@ -631,6 +633,8 @@ model CompensationAgreement {
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   professionalId String       @map("professional_id") @db.Uuid
   professional   User         @relation("compensationProfessional", fields: [professionalId], references: [id])
+  patientId      String?      @map("patient_id") @db.Uuid
+  patient        Patient?     @relation("compensationPatient", fields: [patientId], references: [id], onDelete: Cascade)
   ruleType       String       @map("rule_type") @db.VarChar(20)
   fixedAmount    Decimal?     @map("fixed_amount") @db.Decimal(10, 2)
   percentage     Decimal?     @db.Decimal(5, 2)
@@ -644,6 +648,7 @@ model CompensationAgreement {
   updatedAt      DateTime     @updatedAt @map("updated_at")
 
   @@index([organizationId, professionalId, effectiveFrom])
+  @@index([organizationId, professionalId, patientId, effectiveFrom])
   @@map("compensation_agreements")
 }
 

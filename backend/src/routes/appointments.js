@@ -77,6 +77,7 @@ function normalizeAppointmentInput(body = {}, fallbackProfessionalId) {
     mode: raw.mode,
     attended: raw.attended,
     notes: raw.notes,
+    secretaryNote: raw.secretaryNote ?? raw.secretary_note,
     patientId: raw.patientId ?? raw.patient_id,
     coupleId: raw.coupleId ?? raw.couple_id,
     professionalId,
@@ -221,7 +222,8 @@ router.get('/', requireScope('private', 'clinic'), async (req, res) => {
       where,
       include: {
         patient: { select: { id: true, name: true } },
-        couple: { select: { id: true, name: true } }
+        couple: { select: { id: true, name: true } },
+        professional: { select: { id: true, name: true, role: true } }
       },
       orderBy: [{ date: 'asc' }, { time: 'asc' }]
     });

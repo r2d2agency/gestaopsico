@@ -54,7 +54,7 @@ router.post('/', async (req, res) => {
 
     const allowedRoles = ['professional', 'secretary', 'financial', 'secretary_financial'];
     if (!allowedRoles.includes(role)) {
-      return res.status(400).json({ error: 'Perfil inválido. Permitidos: profissional, secretária, financeiro.' });
+      return res.status(400).json({ error: 'Perfil inválido. Permitidos: profissional, secretária, financeiro, secretária+financeiro.' });
     }
 
     const existing = await prisma.user.findUnique({ where: { email } });

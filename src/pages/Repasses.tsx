@@ -18,12 +18,21 @@ function currentMonth() {
 export default function Repasses() {
   const qc = useQueryClient();
   const [month, setMonth] = useState(currentMonth());
-  const [agreement, setAgreement] = useState({ professionalId: "", ruleType: "percent", fixedAmount: "", percentage: "60", effectiveFrom: currentMonth() + "-01" });
+  const [agreement, setAgreement] = useState({ professionalId: "", patientId: "", ruleType: "percent", fixedAmount: "", percentage: "60", effectiveFrom: currentMonth() + "-01", notes: "" });
   const [adjustments, setAdjustments] = useState<Record<string, { netAmount: string; adjustmentReason: string }>>({});
   const { data: runs } = useQuery({ queryKey: ["payout-runs"], queryFn: () => payoutsApi.listRuns() });
   const { data: teamData } = useQuery<{ data: any[]; total: number }>({
     queryKey: ["team"],
     queryFn: () => apiRequest("/team"),
+  });
+  const { data: patients = [] } = useQuery<any[]>({
+    queryKey: ["payout-patients", agreement.professionalId],
+    queryFn: () => apiRequest<any[]>(`/pacientes?scope=clinic&professionalId=${agreement.professionalId}`),
+    enabled: !!agreement.professionalId,
+  });
+  const { data: agreements = [] } = useQuery<any[]>({
+    queryKey: ["payout-agreements"],
+    queryFn: () => payoutsApi.listAgreements() as Promise<any[]>,
   });
 
   const generate = useMutation({
@@ -38,13 +47,16 @@ export default function Repasses() {
   const saveAgreement = useMutation({
     mutationFn: () => payoutsApi.createAgreement({
       professionalId: agreement.professionalId,
+      patientId: agreement.patientId || null,
       ruleType: agreement.ruleType,
       fixedAmount: agreement.fixedAmount ? Number(agreement.fixedAmount) : null,
       percentage: agreement.percentage ? Number(agreement.percentage) : null,
       effectiveFrom: agreement.effectiveFrom,
+      notes: agreement.notes || null,
     }),
     onSuccess: () => {
-      setAgreement({ professionalId: "", ruleType: "percent", fixedAmount: "", percentage: "60", effectiveFrom: currentMonth() + "-01" });
+      qc.invalidateQueries({ queryKey: ["payout-agreements"] });
+      setAgreement({ professionalId: "", patientId: "", ruleType: "percent", fixedAmount: "", percentage: "60", effectiveFrom: currentMonth() + "-01", notes: "" });
       toast({ title: "Acordo salvo!" });
     },
     onError: (err: Error) => toast({ title: "Erro", description: err.message, variant: "destructive" }),
@@ -84,7 +96,7 @@ export default function Repasses() {
           <CardTitle>Acordo de remuneração</CardTitle>
           <CardDescription>Valor fixo, percentual ou ambos, com vigência</CardDescription>
         </CardHeader>
-        <CardContent className="grid gap-3 md:grid-cols-5">
+        <CardContent className="grid gap-3 md:grid-cols-6">
           <div>
             <Label>Profissional</Label>
             <Select
@@ -100,6 +112,21 @@ export default function Repasses() {
                       {user.name} · {user.email}
                     </SelectItem>
                   ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div>
+            <Label>Paciente (opcional)</Label>
+            <Select
+              value={agreement.patientId || "__default__"}
+              onValueChange={(value) => setAgreement({ ...agreement, patientId: value === "__default__" ? "" : value })}
+            >
+              <SelectTrigger><SelectValue placeholder="Padrão do profissional" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__default__">Padrão do profissional</SelectItem>
+                {patients.map((p: any) => (
+                  <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>
@@ -122,9 +149,36 @@ export default function Repasses() {
             <Label>Percentual</Label>
             <Input value={agreement.percentage} onChange={(e) => setAgreement({ ...agreement, percentage: e.target.value })} />
           </div>
+          <div className="md:col-span-2">
+            <Label>Observação</Label>
+            <Input value={agreement.notes} onChange={(e) => setAgreement({ ...agreement, notes: e.target.value })} placeholder="Opcional" />
+          </div>
           <div className="flex items-end">
             <Button onClick={() => saveAgreement.mutate()} disabled={saveAgreement.isPending || !agreement.professionalId}>Salvar acordo</Button>
           </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Acordos cadastrados</CardTitle>
+          <CardDescription>Regra por paciente prevalece sobre o padrão do profissional</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-2">
+          {agreements.length === 0 ? <p className="text-sm text-muted-foreground">Nenhum acordo cadastrado.</p> : agreements.map((a: any) => (
+            <div key={a.id} className="flex items-center justify-between rounded-lg border p-3 text-sm">
+              <div>
+                <p className="font-medium">{a.professional?.name || "Profissional"} {a.patient ? `· ${a.patient.name}` : "· Padrão"}</p>
+                <p className="text-muted-foreground">
+                  {a.ruleType === "fixed" ? `Fixo R$ ${Number(a.fixedAmount || 0).toFixed(2)}` :
+                   a.ruleType === "percent" ? `${Number(a.percentage || 0)}%` :
+                   `R$ ${Number(a.fixedAmount || 0).toFixed(2)} + ${Number(a.percentage || 0)}%`}
+                  {` · desde ${String(a.effectiveFrom).slice(0, 10)}`}
+                </p>
+              </div>
+              <Badge variant={a.patientId ? "default" : "secondary"}>{a.patientId ? "Por paciente" : "Padrão"}</Badge>
+            </div>
+          ))}
         </CardContent>
       </Card>
 

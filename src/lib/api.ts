@@ -290,6 +290,8 @@ export interface Patient {
   triggers?: string;
   defense_mechanisms?: string;
   dominant_themes?: string;
+  professional_id?: string;
+  professionalId?: string;
 }
 
 export interface Consulta {
@@ -306,6 +308,8 @@ export interface Consulta {
   mode: "video" | "in_person";
   attended?: boolean;
   notes?: string;
+  secretary_note?: string | null;
+  secretaryNote?: string | null;
   patient?: Patient;
   recurring?: boolean;
   recurrenceFrequency?: 'weekly' | 'biweekly';

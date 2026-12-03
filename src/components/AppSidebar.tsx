@@ -24,7 +24,7 @@ const mainNav: NavItem[] = [
   { icon: Library, label: "Recursos Terapêuticos", path: "/recursos", roles: ["admin", "professional", "psychologist", "superadmin"] },
   { icon: FileText, label: "Prontuários", path: "/prontuarios", roles: ["admin", "professional", "psychologist", "superadmin"] },
   { icon: Video, label: "Teleatendimento", path: "/teleatendimento", roles: ["admin", "professional", "psychologist", "superadmin"] },
-  { icon: DollarSign, label: "Financeiro", path: "/financeiro", roles: ["admin", "professional", "psychologist", "financial", "secretary_financial", "superadmin"] },
+  { icon: DollarSign, label: "Financeiro", path: "/financeiro", roles: ["admin", "professional", "psychologist", "secretary", "financial", "secretary_financial", "superadmin"] },
   { icon: Building2, label: "Clínica", path: "/clinica", roles: ["admin", "superadmin"] },
   { icon: Wallet, label: "Repasses", path: "/repasses", roles: ["admin", "financial", "superadmin"] },
   { icon: ScrollText, label: "Auditoria", path: "/auditoria", roles: ["admin", "superadmin"] },

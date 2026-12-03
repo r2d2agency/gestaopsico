@@ -9,11 +9,24 @@ const prisma = require('../db');
 // Professionals list endpoint - accessible to secretary/admin without superadmin guard
 router.get('/professionals', authMiddleware, async (req, res) => {
   try {
-    const user = await prisma.user.findUnique({ where: { id: req.userId }, select: { organizationId: true } });
-    const where = { role: { in: ['professional', 'psychologist'] }, status: 'active' };
-    if (user?.organizationId) where.organizationId = user.organizationId;
+    const user = await prisma.user.findUnique({ where: { id: req.userId }, select: { organizationId: true, role: true } });
+    if (!user?.organizationId) return res.json([]);
+
+    const clinicMembers = await prisma.clinicMember.findMany({
+      where: { organizationId: user.organizationId, status: 'active' },
+      select: { userId: true },
+    });
+    const memberIds = clinicMembers.map((m) => m.userId);
+
     const professionals = await prisma.user.findMany({
-      where,
+      where: {
+        organizationId: user.organizationId,
+        status: 'active',
+        OR: [
+          { role: { in: ['professional', 'psychologist', 'admin'] } },
+          { id: { in: memberIds } },
+        ],
+      },
       select: { id: true, name: true, email: true, role: true },
       orderBy: { name: 'asc' }
     });

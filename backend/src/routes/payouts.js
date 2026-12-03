@@ -24,18 +24,27 @@ function monthBounds(month) {
   };
 }
 
-async function activeAgreement(organizationId, professionalId, sessionDate) {
-  const agreements = await prisma.compensationAgreement.findMany({
-    where: {
-      organizationId,
-      professionalId,
-      isActive: true,
-      effectiveFrom: { lte: sessionDate },
-      OR: [{ effectiveUntil: null }, { effectiveUntil: { gte: sessionDate } }],
-    },
+async function activeAgreement(organizationId, professionalId, sessionDate, patientId) {
+  const baseWhere = {
+    organizationId,
+    professionalId,
+    isActive: true,
+    effectiveFrom: { lte: sessionDate },
+    OR: [{ effectiveUntil: null }, { effectiveUntil: { gte: sessionDate } }],
+  };
+
+  if (patientId) {
+    const patientAgreement = await prisma.compensationAgreement.findFirst({
+      where: { ...baseWhere, patientId },
+      orderBy: { effectiveFrom: 'desc' },
+    });
+    if (patientAgreement) return patientAgreement;
+  }
+
+  return prisma.compensationAgreement.findFirst({
+    where: { ...baseWhere, patientId: null },
     orderBy: { effectiveFrom: 'desc' },
   });
-  return agreements[0] || null;
 }
 
 function calculatePayout(chargedAmount, agreement) {
@@ -62,7 +71,7 @@ function calculatePayout(chargedAmount, agreement) {
 // POST /api/payouts/agreements - define acordo de remuneração com vigência
 router.post('/agreements', requireCapability('payout:manage'), async (req, res) => {
   try {
-    const { professionalId, ruleType, fixedAmount, percentage, effectiveFrom, effectiveUntil, notes } = req.body || {};
+    const { professionalId, patientId, ruleType, fixedAmount, percentage, effectiveFrom, effectiveUntil, notes } = req.body || {};
     if (!professionalId || !ruleType || !effectiveFrom) {
       return res.status(400).json({ error: 'professionalId, ruleType e effectiveFrom são obrigatórios' });
     }
@@ -75,10 +84,19 @@ router.post('/agreements', requireCapability('payout:manage'), async (req, res) 
     });
     if (!member) return res.status(404).json({ error: 'Profissional sem vínculo ativo na clínica' });
 
+    if (patientId) {
+      const patient = await prisma.patient.findFirst({
+        where: { id: patientId, scope: 'clinic', organizationId: req.access.organizationId },
+        select: { id: true },
+      });
+      if (!patient) return res.status(404).json({ error: 'Paciente clínico não encontrado' });
+    }
+
     const agreement = await prisma.compensationAgreement.create({
       data: {
         organizationId: req.access.organizationId,
         professionalId,
+        patientId: patientId || null,
         ruleType,
         fixedAmount: fixedAmount != null ? Number(fixedAmount) : null,
         percentage: percentage != null ? Number(percentage) : null,
@@ -88,7 +106,7 @@ router.post('/agreements', requireCapability('payout:manage'), async (req, res) 
         createdBy: req.access.userId,
       },
     });
-    await logAudit(req, 'payout.agreement_created', 'CompensationAgreement', agreement.id, { professionalId, ruleType });
+    await logAudit(req, 'payout.agreement_created', 'CompensationAgreement', agreement.id, { professionalId, patientId: patientId || null, ruleType });
     res.status(201).json(agreement);
   } catch (err) {
     res.status(500).json({ error: 'Erro ao criar acordo de repasse', details: err.message });
@@ -108,8 +126,11 @@ router.get('/agreements', requireScope('private', 'clinic'), async (req, res) =>
     }
     const agreements = await prisma.compensationAgreement.findMany({
       where,
-      include: { professional: { select: { id: true, name: true, email: true } } },
-      orderBy: { effectiveFrom: 'desc' },
+      include: {
+        professional: { select: { id: true, name: true, email: true } },
+        patient: { select: { id: true, name: true } },
+      },
+      orderBy: [{ patientId: 'desc' }, { effectiveFrom: 'desc' }],
     });
     res.json(agreements);
   } catch (err) {
@@ -162,9 +183,9 @@ router.post('/runs', requireCapability('payout:manage'), async (req, res) => {
       let deductionTotal = 0;
       let netTotal = 0;
       for (const session of sessions) {
-        const agreement = await activeAgreement(req.access.organizationId, session.professionalId, session.date);
+        const agreement = await activeAgreement(req.access.organizationId, session.professionalId, session.date, session.patientId);
         const charged = sessionBillingValue(session, session.patient)
-          || Number(session.value || session.patientValue || 0);
+          || Number(session.value || 0);
         const calc = calculatePayout(charged, agreement);
         grossTotal += calc.grossAmount;
         deductionTotal += calc.deductionAmount;

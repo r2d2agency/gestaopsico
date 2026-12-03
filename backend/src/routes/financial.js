@@ -14,7 +14,7 @@ router.use(loadAccess);
 function paymentScopeWhere(context, scope) {
   if (!canAccessScope(context, 'finance:read', scope)) return null;
   if (scope === 'private') {
-    if (['admin', 'superadmin', 'financial'].includes(context.accountRole)) {
+    if (['admin', 'superadmin', 'financial', 'secretary', 'secretary_financial'].includes(context.accountRole || context.role)) {
       return { professional: { organizationId: context.organizationId } };
     }
     return { appointment: { professionalId: context.userId } };
