@@ -15,7 +15,11 @@ export default function ProtectedRoute({ children, requiredRole, allowedRoles }:
     : null;
   const hasToken = Boolean(token || storedToken);
 
-  if (isLoading && !user) {
+  if (!hasToken) {
+    return <Navigate to="/login" replace />;
+  }
+
+  if (!user) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background">
         <div className="space-y-4 w-80">
@@ -25,10 +29,6 @@ export default function ProtectedRoute({ children, requiredRole, allowedRoles }:
         </div>
       </div>
     );
-  }
-
-  if (!hasToken || !user) {
-    return <Navigate to="/login" replace />;
   }
 
   // Check required role

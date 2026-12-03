@@ -48,11 +48,13 @@ export default function Login() {
       }
       // Role-based redirect - patients should login via portal link /p/:slug
       if (loggedUser.role === "patient") {
-        navigate("/login");
+        navigate("/login", { replace: true });
       } else if (loggedUser.role === "superadmin") {
-        navigate("/admin");
+        navigate("/admin", { replace: true });
+      } else if (["secretary", "secretary_financial", "financial"].includes(loggedUser.role)) {
+        navigate("/agenda", { replace: true });
       } else {
-        navigate("/dashboard");
+        navigate("/dashboard", { replace: true });
       }
     } catch (err: unknown) {
       toast({
