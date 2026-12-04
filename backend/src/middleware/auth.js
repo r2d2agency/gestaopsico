@@ -1,6 +1,20 @@
 const jwt = require('jsonwebtoken');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'change-me-in-production';
+const JWT_SECRET = resolveJwtSecret();
+
+/**
+ * Em produção o segredo é obrigatório: com o valor padrão qualquer pessoa
+ * poderia gerar tokens válidos para qualquer usuário.
+ */
+function resolveJwtSecret() {
+  const secret = process.env.JWT_SECRET;
+  if (secret && secret !== 'change-me-in-production') return secret;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('JWT_SECRET não configurado. Defina um segredo forte antes de iniciar em produção.');
+  }
+  console.warn('[auth] JWT_SECRET ausente: usando segredo de desenvolvimento. Não use em produção.');
+  return 'dev-only-secret-change-me';
+}
 
 function authMiddleware(req, res, next) {
   const header = req.headers.authorization;
@@ -22,4 +36,4 @@ function generateToken(userId) {
   return jwt.sign({ userId }, JWT_SECRET, { expiresIn: '7d' });
 }
 
-module.exports = { authMiddleware, generateToken };
+module.exports = { authMiddleware, generateToken, JWT_SECRET };

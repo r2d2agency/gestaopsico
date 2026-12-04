@@ -2,8 +2,8 @@ const express = require('express');
 
 const { authMiddleware } = require('../middleware/auth');
 const { loadAccess, requireScope } = require('../middleware/access');
-const { canAccessScope, scopedWhere } = require('../permissions');
-const { resolveProfessionalId } = require('../services/accessService');
+const { canAccessAppointment, canAccessPatient, resolveProfessionalId } = require('../services/accessService');
+const tenant = require('../tenant');
 const { logAudit } = require('../services/auditService');
 const { notifyUsers } = require('../services/notificationService');
 const {
@@ -26,34 +26,34 @@ function recordScope(req, fallback = 'private') {
   return req.body?.scope === 'clinic' || req.query?.scope === 'clinic' ? 'clinic' : fallback;
 }
 
-async function resolveProfessionalFilter(context, requestedId, req) {
-  const requested = requestedId || req.query?.professionalId || req.body?.professionalId || context.userId;
-  return resolveProfessionalId(context, requested, 'agenda:read');
+/**
+ * Filtro da agenda: dono, secretária e financeiro veem todos os psicólogos da
+ * clínica (ou um específico); psicólogo vê a própria agenda e, se for
+ * supervisor, a dos supervisionados.
+ */
+function agendaWhere(context, requestedProfessionalId) {
+  const requested = requestedProfessionalId || (tenant.isOrgWide(context, 'agenda') ? 'all' : context.userId);
+  return tenant.appointmentWhere(context, requested);
 }
 
-function appointmentBaseWhere(context, professionalId, scope) {
-  if (scope === 'private') {
-    const canViewAll =
-      professionalId === context.userId ||
-      ['admin', 'superadmin', 'secretary', 'secretary_financial'].includes(context.accountRole);
-    if (!canViewAll) return null;
-    if (professionalId === 'all') {
-      if (!['admin', 'superadmin', 'secretary', 'secretary_financial'].includes(context.accountRole)) return null;
-      return context.organizationId
-        ? { scope: 'private', professional: { organizationId: context.organizationId } }
-        : { scope: 'private', professionalId: context.userId };
-    }
-    return { scope: 'private', professionalId };
+/** Paciente e casal informados precisam ser da mesma clínica e visíveis ao usuário. */
+async function validateAppointmentRefs(context, data) {
+  if (data.patientId) {
+    const patient = await canAccessPatient(context, data.patientId, 'patient:read');
+    if (!patient) return 'Paciente não encontrado nesta clínica';
   }
-  const where = scopedWhere(context, 'agenda:read', 'clinic', {}, { clinicOrganizationFilter: false });
-  if (!where) return null;
-  if (!context.organizationId) return null;
-  const professionalFilter = professionalId && professionalId !== 'all' ? professionalId : null;
-  return {
-    ...where,
-    ...(professionalFilter ? { professionalId: professionalFilter } : {}),
-    professional: { organizationId: context.organizationId },
-  };
+  if (data.coupleId) {
+    const couple = await prisma.couple.findFirst({
+      where: { id: data.coupleId },
+      select: { professionalId: true, professional: { select: { organizationId: true } } },
+    });
+    if (!couple) return 'Casal não encontrado';
+    const sameOrg = context.organizationId
+      ? couple.professional?.organizationId === context.organizationId
+      : couple.professionalId === context.userId;
+    if (!sameOrg) return 'Casal não encontrado nesta clínica';
+  }
+  return null;
 }
 
 function normalizeAppointmentInput(body = {}, fallbackProfessionalId) {
@@ -170,41 +170,9 @@ function generateRecurringDates(startDate, frequency, durationMonths) {
 router.get('/', requireScope('private', 'clinic'), async (req, res) => {
   try {
     const { date, status, professional_id, startDate, endDate, patientId, coupleId } = req.query;
-    const scope = recordScope(req, 'private');
-    const isPrivileged = ['admin', 'superadmin', 'secretary', 'secretary_financial'].includes(req.access.accountRole)
-      || ['admin', 'superadmin', 'secretary', 'secretary_financial'].includes(req.access.role);
     const requestedProfessionalId = professional_id || req.query?.professionalId;
-    let professionalId = req.access.userId;
-    if (requestedProfessionalId === 'all') {
-      if (!isPrivileged) {
-        return res.status(403).json({ error: 'Sem permissão para listar todas as agendas' });
-      }
-      professionalId = 'all';
-    } else if (requestedProfessionalId) {
-      if (isPrivileged) {
-        if (requestedProfessionalId !== req.access.userId) {
-          const prof = await prisma.user.findFirst({
-            where: {
-              id: requestedProfessionalId,
-              status: 'active',
-              ...(req.access.organizationId ? { organizationId: req.access.organizationId } : {}),
-            },
-            select: { id: true },
-          });
-          if (!prof) return res.status(403).json({ error: 'Profissional fora da organização ou sem permissão' });
-        }
-        professionalId = requestedProfessionalId;
-      } else {
-        const resolved = await resolveProfessionalId(req.access, requestedProfessionalId, 'agenda:read');
-        if (!resolved) return res.status(403).json({ error: 'Profissional fora da organização ou sem permissão' });
-        professionalId = resolved;
-      }
-    } else if (isPrivileged) {
-      // Secretária/admin sem filtro vê todas as agendas da organização
-      professionalId = 'all';
-    }
-    const where = appointmentBaseWhere(req.access, professionalId, scope);
-    if (!where) return res.status(403).json({ error: 'Sem permissão para este escopo' });
+    const where = agendaWhere(req.access, requestedProfessionalId);
+    if (!where) return res.status(403).json({ error: 'Sem permissão para ver esta agenda' });
     if (status) where.status = status;
     if (patientId) where.patientId = patientId;
     if (coupleId) where.coupleId = coupleId;
@@ -236,28 +204,28 @@ router.get('/', requireScope('private', 'clinic'), async (req, res) => {
 // GET /api/consultas/:id
 router.get('/:id', async (req, res) => {
   try {
-    const appointment = await prisma.appointment.findFirst({
-      where: { id: req.params.id },
-      include: {
-        professional: { select: { id: true, organizationId: true } },
-      },
-    });
+    const appointment = await canAccessAppointment(req.access, req.params.id, 'agenda:read');
     if (!appointment) return res.status(404).json({ error: 'Consulta não encontrada' });
-    const allowed = appointment.scope === 'private'
-      ? appointment.professionalId === req.access.userId || ['admin', 'superadmin', 'secretary', 'secretary_financial'].includes(req.access.accountRole)
-      : canAccessScope(req.access, 'agenda:read', appointment.scope)
-        && (!req.access.organizationId || appointment.professional.organizationId === req.access.organizationId);
-    if (!allowed) return res.status(404).json({ error: 'Consulta não encontrada' });
+    // Prontuário e transcrição só para quem pode ler o prontuário deste psicólogo.
+    const clinical = tenant.canReadRecord(req.access, appointment);
     const fullAppointment = await prisma.appointment.findFirst({
       where: { id: req.params.id },
       include: {
         patient: true,
         couple: { include: { patient1: true, patient2: true } },
-        records: true,
-        transcriptions: true
+        professional: { select: { id: true, name: true } },
+        ...(clinical ? { records: { where: tenant.recordWhere(req.access) }, transcriptions: true } : {}),
       }
     });
     if (!fullAppointment) return res.status(404).json({ error: 'Consulta não encontrada' });
+    if (!clinical) {
+      fullAppointment.notes = undefined;
+      fullAppointment.patient = tenant.stripClinicalPatientFields(req.access, fullAppointment.patient);
+      if (fullAppointment.couple) {
+        fullAppointment.couple.patient1 = tenant.stripClinicalPatientFields(req.access, fullAppointment.couple.patient1);
+        fullAppointment.couple.patient2 = tenant.stripClinicalPatientFields(req.access, fullAppointment.couple.patient2);
+      }
+    }
     res.json(fullAppointment);
   } catch (err) {
     res.status(500).json({ error: 'Erro ao buscar consulta' });
@@ -267,16 +235,23 @@ router.get('/:id', async (req, res) => {
 // POST /api/consultas
 router.post('/', requireScope('private', 'clinic'), async (req, res) => {
   try {
-    const scope = recordScope(req, 'private');
-    const professionalId = await resolveProfessionalId(req.access, req.body?.professionalId || req.body?.professional_id, 'agenda:manage');
+    const scope = req.access.organizationId ? 'clinic' : 'private';
+    const requestedPro = req.body?.professionalId || req.body?.professional_id;
+    if (!requestedPro && !tenant.canSeeClinicalData(req.access)) {
+      return res.status(400).json({ error: 'Selecione o psicólogo da consulta' });
+    }
+    const professionalId = await resolveProfessionalId(req.access, requestedPro, 'agenda:manage');
     if (!professionalId) return res.status(403).json({ error: 'Profissional fora da organização ou sem permissão' });
     const data = normalizeAppointmentInput(req.body, professionalId);
     data.professionalId = professionalId;
     data.scope = scope;
+    if (req.access.organizationId) data.organizationId = req.access.organizationId;
     const validationError = validateAppointmentPayload(data);
     if (validationError) {
       return res.status(400).json({ error: validationError });
     }
+    const refError = await validateAppointmentRefs(req.access, data);
+    if (refError) return res.status(404).json({ error: refError });
 
     const { recurring, recurrenceFrequency, recurrenceDuration } = req.body;
 
@@ -349,7 +324,7 @@ router.post('/', requireScope('private', 'clinic'), async (req, res) => {
       professionalId: appointment.professionalId,
       patientId: appointment.patientId,
     });
-    if (scope === 'clinic') {
+    if (req.access.organizationId && appointment.professionalId !== req.access.userId) {
       await notifyUsers(req.access.organizationId, [appointment.professionalId], 'agenda.created', 'Nova consulta da clínica', `Agendamento ${appointment.date?.toISOString?.().slice(0, 10) || ''} ${appointment.time || ''}`.trim(), {
         appointmentId: appointment.id,
         scope: 'clinic',
@@ -365,23 +340,19 @@ router.post('/', requireScope('private', 'clinic'), async (req, res) => {
 // PUT /api/consultas/:id
 router.put('/:id', async (req, res) => {
   try {
-    const existing = await prisma.appointment.findFirst({
-      where: { id: req.params.id },
-      include: { professional: { select: { organizationId: true } } },
-    });
+    const existing = await canAccessAppointment(req.access, req.params.id, 'agenda:manage');
     if (!existing) return res.status(404).json({ error: 'Consulta não encontrada' });
-    const allowed = existing.scope === 'private'
-      ? existing.professionalId === req.access.userId || ['admin', 'superadmin', 'secretary', 'secretary_financial'].includes(req.access.accountRole)
-      : canAccessScope(req.access, 'agenda:manage', existing.scope)
-        && (!req.access.organizationId || existing.professional.organizationId === req.access.organizationId);
-    if (!allowed) return res.status(404).json({ error: 'Consulta não encontrada' });
-    const professionalId = await resolveProfessionalId(req.access, dataRequestProfessionalId(req.body), 'agenda:manage');
-    if (!professionalId) return res.status(403).json({ error: 'Profissional fora da organização ou sem permissão' });
     const data = normalizeAppointmentInput(req.body, existing.professionalId);
     delete data.professionalId;
-    if (req.body?.scope && req.body.scope !== existing.scope) {
-      return res.status(400).json({ error: 'O escopo de uma consulta não pode ser alterado' });
+    // Secretária e dono podem trocar o psicólogo da consulta.
+    const requestedPro = dataRequestProfessionalId(req.body);
+    if (requestedPro && requestedPro !== 'all' && requestedPro !== existing.professionalId) {
+      const professionalId = await resolveProfessionalId(req.access, requestedPro, 'agenda:manage');
+      if (!professionalId) return res.status(403).json({ error: 'Profissional fora da organização ou sem permissão' });
+      data.professionalId = professionalId;
     }
+    const refError = await validateAppointmentRefs(req.access, data);
+    if (refError) return res.status(404).json({ error: refError });
     const validationError = validateAppointmentPayload({ ...data, professionalId: existing.professionalId, type: data.type || 'individual' });
     if (validationError && validationError !== 'Paciente é obrigatório') {
       return res.status(400).json({ error: validationError });
@@ -389,7 +360,7 @@ router.put('/:id', async (req, res) => {
 
     // Check conflict (excluding current appointment)
     if (data.date && data.time && data.duration) {
-      const conflicts = await findConflicts(existing.professionalId, data.date, data.time, data.duration, req.params.id);
+      const conflicts = await findConflicts(data.professionalId || existing.professionalId, data.date, data.time, data.duration, req.params.id);
       if (conflicts.length > 0) {
         return res.status(409).json({
           error: 'Conflito de agenda',
@@ -419,16 +390,9 @@ router.put('/:id', async (req, res) => {
 });
 
 async function assertAppointmentOwnership(context, id, capability) {
-  const appointment = await prisma.appointment.findFirst({
-    where: { id },
-    include: { professional: { select: { organizationId: true } } },
-  });
-  if (!appointment) return null;
-  const allowed = appointment.scope === 'private'
-    ? appointment.professionalId === context.userId || ['admin', 'superadmin', 'secretary', 'secretary_financial'].includes(context.accountRole)
-    : canAccessScope(context, capability || 'agenda:manage', appointment.scope)
-      && (!context.organizationId || appointment.professional.organizationId === context.organizationId);
-  return allowed ? appointment : null;
+  const allowed = await canAccessAppointment(context, id, capability || 'agenda:manage');
+  if (!allowed) return null;
+  return prisma.appointment.findFirst({ where: { id } });
 }
 
 // POST /api/consultas/:id/cancel
@@ -557,11 +521,10 @@ router.post('/:id/reset-status', async (req, res) => {
 router.get('/sessions-by-patient/list', requireScope('private', 'clinic'), async (req, res) => {
   try {
     const { month } = req.query;
-    const scope = recordScope(req, 'private');
-    const professionalId = await resolveProfessionalId(req.access, req.query?.professionalId || req.query?.professional_id, 'agenda:read');
-    if (!professionalId) return res.status(403).json({ error: 'Profissional fora da organização ou sem permissão' });
-    const scopeWhere = appointmentBaseWhere(req.access, professionalId, scope);
-    if (!scopeWhere) return res.status(403).json({ error: 'Sem permissão para este escopo' });
+    const scopeWhere = agendaWhere(req.access, req.query?.professionalId || req.query?.professional_id);
+    if (!scopeWhere) return res.status(403).json({ error: 'Sem permissão para ver esta agenda' });
+    const financeWhere = tenant.accountWhere(req.access);
+    if (!financeWhere) return res.status(403).json({ error: 'Sem permissão para ver cobranças' });
     const now = new Date();
     const [y, m] = month
       ? month.split('-').map(Number)
@@ -587,7 +550,7 @@ router.get('/sessions-by-patient/list', requireScope('private', 'clinic'), async
     const accounts = apptIds.length
       ? await prisma.account.findMany({
           where: {
-            professionalId,
+            ...financeWhere,
             type: 'receivable',
             OR: apptIds.map(id => ({ notes: { contains: `appointment_id:${id}` } })),
           },

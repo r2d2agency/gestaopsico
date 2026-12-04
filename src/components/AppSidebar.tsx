@@ -81,8 +81,8 @@ export default function AppSidebar({ open, onClose }: AppSidebarProps) {
   };
 
   const roleLabel: Record<string, string> = {
-    admin: "Administrador",
-    professional: "Profissional",
+    admin: "Dono(a) da clínica",
+    professional: "Psicólogo(a)",
     psychologist: "Psicólogo(a)",
     secretary: "Secretária",
     financial: "Financeiro",
@@ -107,7 +107,7 @@ export default function AppSidebar({ open, onClose }: AppSidebarProps) {
           )}
           <div className="min-w-0">
             <h1 className="font-display font-bold text-sm text-sidebar-primary truncate">{clinicName}</h1>
-            <p className="text-xs text-sidebar-foreground/60 truncate">{roleLabel[role] || "Gestão Clínica"}</p>
+            <p className="text-xs text-sidebar-foreground/60 truncate">{roleLabel[role] || "Gestão Clínica"}{user?.is_supervisor ? " · Supervisor(a)" : ""}</p>
           </div>
         </div>
         {/* Close button on mobile */}

@@ -2,7 +2,8 @@ const express = require('express');
 
 const { authMiddleware } = require('../middleware/auth');
 const { loadAccess, requireScope } = require('../middleware/access');
-const { canAccessScope } = require('../permissions');
+const { hasPermission } = require('../permissions');
+const tenant = require('../tenant');
 const { logAudit } = require('../services/auditService');
 
 const router = express.Router();
@@ -11,26 +12,17 @@ const prisma = require('../db');
 router.use(authMiddleware);
 router.use(loadAccess);
 
-function paymentScopeWhere(context, scope) {
-  if (!canAccessScope(context, 'finance:read', scope)) return null;
-  if (scope === 'private') {
-    if (['admin', 'superadmin', 'financial', 'secretary', 'secretary_financial'].includes(context.accountRole || context.role)) {
-      return { professional: { organizationId: context.organizationId } };
-    }
-    return { appointment: { professionalId: context.userId } };
-  }
-  if (!context.organizationId) return null;
-  return { scope, professional: { organizationId: context.organizationId } };
+function paymentScopeWhere(context) {
+  return tenant.paymentWhere(context);
 }
 
 // GET /api/financeiro
 router.get('/', requireScope('private', 'clinic'), async (req, res) => {
   try {
     const { status } = req.query;
-    const scope = req.query?.scope === 'clinic' ? 'clinic' : 'private';
-    const ownership = paymentScopeWhere(req.access, scope);
+    const ownership = paymentScopeWhere(req.access);
     if (!ownership) return res.status(403).json({ error: 'Sem permissão para este escopo' });
-    const where = { ...ownership, scope };
+    const where = { ...ownership };
     if (status) where.status = status;
 
     const payments = await prisma.payment.findMany({
@@ -50,8 +42,7 @@ router.get('/', requireScope('private', 'clinic'), async (req, res) => {
 // GET /api/financeiro/summary
 router.get('/summary', requireScope('private', 'clinic'), async (req, res) => {
   try {
-    const scope = req.query?.scope === 'clinic' ? 'clinic' : 'private';
-    const ownership = paymentScopeWhere(req.access, scope);
+    const ownership = paymentScopeWhere(req.access);
     if (!ownership) return res.status(403).json({ error: 'Sem permissão para este escopo' });
     const now = new Date();
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
@@ -60,7 +51,6 @@ router.get('/summary', requireScope('private', 'clinic'), async (req, res) => {
     const payments = await prisma.payment.findMany({
       where: {
         ...ownership,
-        scope,
         createdAt: { gte: startOfMonth, lte: endOfMonth }
       }
     });
@@ -84,25 +74,22 @@ router.get('/summary', requireScope('private', 'clinic'), async (req, res) => {
 // PUT /api/financeiro/:id
 router.put('/:id', async (req, res) => {
   try {
-    const existing = await prisma.payment.findFirst({ where: { id: req.params.id } });
+    const ownership = paymentScopeWhere(req.access);
+    if (!ownership || !hasPermission(req.access, 'finance:manage')) {
+      return res.status(403).json({ error: 'Sem permissão para esta ação' });
+    }
+    const existing = await prisma.payment.findFirst({ where: { id: req.params.id, ...ownership } });
     if (!existing) return res.status(404).json({ error: 'Pagamento não encontrado' });
-    if (!canAccessScope(req.access, 'finance:manage', existing.scope || 'private')) {
-      return res.status(403).json({ error: 'Sem permissão para este escopo' });
-    }
-    if (existing.scope === 'private' && existing.professionalId !== req.access.userId && !['admin', 'superadmin', 'financial'].includes(req.access.accountRole)) {
-      return res.status(404).json({ error: 'Pagamento não encontrado' });
-    }
-    if (existing.scope === 'clinic' && !req.access.organizationId) {
-      return res.status(404).json({ error: 'Pagamento não encontrado' });
+    const data = {};
+    if (req.body.value !== undefined) data.value = Number(req.body.value);
+    if (req.body.method !== undefined) data.method = req.body.method;
+    if (req.body.status !== undefined) {
+      data.status = req.body.status;
+      data.paidAt = req.body.status === 'paid' ? new Date() : null;
     }
     const payment = await prisma.payment.update({
-      where: { id: req.params.id },
-      data: {
-        ...req.body,
-        scope: existing.scope,
-        professionalId: existing.professionalId,
-        paidAt: req.body.status === 'paid' ? new Date() : null
-      }
+      where: { id: existing.id },
+      data,
     });
     await logAudit(req, 'payment.updated', 'Payment', payment.id, { scope: payment.scope, status: payment.status });
     res.json(payment);

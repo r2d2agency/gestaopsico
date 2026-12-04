@@ -37,8 +37,9 @@ test('escopo particular é sempre permitido', () => {
   assert.equal(canUseScope(outsideContext, 'private'), true);
 });
 
-test('escopo clínica exige modo clínico e vínculo ativo', () => {
-  assert.equal(canUseScope({ ...adminContext, mode: 'individual' }, 'clinic'), false);
+test('escopo clínica exige organização e vínculo ativo (toda organização é clínica)', () => {
+  assert.equal(canUseScope({ ...adminContext, mode: 'individual' }, 'clinic'), true);
+  assert.equal(canUseScope({ ...adminContext, organizationId: null }, 'clinic'), false);
   assert.equal(canUseScope({ ...adminContext, hasActiveClinicMember: false }, 'clinic'), false);
   assert.equal(canUseScope(adminContext, 'clinic'), true);
   assert.equal(canUseScope(adminContext, 'unknown'), false);

@@ -2,7 +2,9 @@ const express = require('express');
 
 const { authMiddleware } = require('../middleware/auth');
 const { loadAccess, requireScope } = require('../middleware/access');
-const { canAccessScope } = require('../permissions');
+const { hasPermission } = require('../permissions');
+const { canAccessPatient, resolveProfessionalId } = require('../services/accessService');
+const tenant = require('../tenant');
 const { logAudit } = require('../services/auditService');
 const {
   appointmentIdsFromNotes,
@@ -17,25 +19,27 @@ const prisma = require('../db');
 router.use(authMiddleware);
 router.use(loadAccess);
 
-function accountScopeWhere(context, scope) {
-  if (!canAccessScope(context, 'finance:read', scope)) return null;
-  if (scope === 'private') {
-    return ['admin', 'superadmin', 'financial'].includes(context.accountRole)
-      ? { professional: { organizationId: context.organizationId } }
-      : { professionalId: context.userId };
-  }
-  if (!context.organizationId) return null;
-  return { organizationId: context.organizationId };
+/**
+ * Dono, secretária e financeiro veem as cobranças de toda a clínica;
+ * psicólogo vê só as dele.
+ */
+function accountScopeWhere(context) {
+  return tenant.accountWhere(context);
+}
+
+/** Filtro para ações que alteram cobranças (dar baixa, cobrar, editar). */
+function manageWhere(context) {
+  if (!hasPermission(context, 'finance:manage')) return null;
+  return tenant.accountWhere(context);
 }
 
 // GET /api/accounts - list accounts (contas a pagar/receber) with rich filters
 router.get('/', requireScope('private', 'clinic'), async (req, res) => {
   try {
     const { type, status, category, startDate, endDate, period, patientId, page = 1, limit = 200 } = req.query;
-    const scope = req.query?.scope === 'clinic' ? 'clinic' : 'private';
-    const ownership = accountScopeWhere(req.access, scope);
+    const ownership = accountScopeWhere(req.access);
     if (!ownership) return res.status(403).json({ error: 'Sem permissão para este escopo' });
-    const where = { ...ownership, scope };
+    const where = { ...ownership };
 
     if (type) where.type = type;
     if (status) where.status = status;
@@ -91,8 +95,7 @@ router.get('/', requireScope('private', 'clinic'), async (req, res) => {
 router.get('/summary', requireScope('private', 'clinic'), async (req, res) => {
   try {
     const { month } = req.query;
-    const scope = req.query?.scope === 'clinic' ? 'clinic' : 'private';
-    const ownership = accountScopeWhere(req.access, scope);
+    const ownership = accountScopeWhere(req.access);
     if (!ownership) return res.status(403).json({ error: 'Sem permissão para este escopo' });
     const now = new Date();
     const year = month ? parseInt(month.split('-')[0]) : now.getFullYear();
@@ -103,7 +106,6 @@ router.get('/summary', requireScope('private', 'clinic'), async (req, res) => {
     const accounts = await prisma.account.findMany({
       where: {
         ...ownership,
-        scope,
         dueDate: { gte: start, lte: end }
       }
     });
@@ -138,10 +140,9 @@ router.get('/summary', requireScope('private', 'clinic'), async (req, res) => {
 // GET /api/accounts/tab-summary - counts and totals for dashboard tabs
 router.get('/tab-summary', requireScope('private', 'clinic'), async (req, res) => {
   try {
-    const scope = req.query?.scope === 'clinic' ? 'clinic' : 'private';
-    const ownership = accountScopeWhere(req.access, scope);
+    const ownership = accountScopeWhere(req.access);
     if (!ownership) return res.status(403).json({ error: 'Sem permissão para este escopo' });
-    const scopedReceivable = { ...ownership, scope, type: 'receivable' };
+    const scopedReceivable = { ...ownership, type: 'receivable' };
     const now = new Date();
     const y = now.getFullYear();
     const m = now.getMonth();
@@ -210,41 +211,33 @@ router.get('/tab-summary', requireScope('private', 'clinic'), async (req, res) =
 router.get('/patient/:patientId/financial', requireScope('private', 'clinic'), async (req, res) => {
   try {
     const { patientId } = req.params;
-    const scope = req.query?.scope === 'clinic' ? 'clinic' : 'private';
-    if (!canAccessScope(req.access, 'finance:read', scope)) {
-      return res.status(403).json({ error: 'Sem permissão para este escopo' });
-    }
+    const ownership = accountScopeWhere(req.access);
+    if (!ownership) return res.status(403).json({ error: 'Sem permissão para ver o financeiro' });
+    const allowedPatient = await canAccessPatient(req.access, patientId, 'patient:read');
+    if (!allowedPatient) return res.status(404).json({ error: 'Paciente não encontrado' });
 
     const patient = await prisma.patient.findFirst({
-      where: { id: patientId, scope },
+      where: { id: patientId },
       select: {
         id: true, name: true, scope: true, professionalId: true,
-        professional: { select: { organizationId: true } },
         sessionValue: true, monthlyValue: true, billingMode: true,
       }
     });
     if (!patient) return res.status(404).json({ error: 'Paciente não encontrado' });
-    if (scope === 'private' && patient.professionalId !== req.access.userId && !['admin', 'superadmin', 'financial'].includes(req.access.accountRole)) {
-      return res.status(404).json({ error: 'Paciente não encontrado' });
-    }
-    if (scope === 'clinic' && (!req.access.organizationId || patient.professional.organizationId !== req.access.organizationId)) {
-      return res.status(404).json({ error: 'Paciente não encontrado' });
-    }
 
     // All attended sessions
+    const sessionWhere = tenant.isOrgWide(req.access, 'finance')
+      ? { ...tenant.orgFilter(req.access), patientId, attended: true }
+      : { ...tenant.orgFilter(req.access), professionalId: req.access.userId, patientId, attended: true };
     const sessions = await prisma.appointment.findMany({
-      where: scope === 'private'
-        ? { professionalId: patient.professionalId, patientId, scope, attended: true }
-        : { patientId, scope, attended: true, professional: { organizationId: req.access.organizationId } },
+      where: sessionWhere,
       orderBy: { date: 'desc' },
       select: { id: true, date: true, time: true, duration: true, value: true, type: true, status: true }
     });
 
     // All accounts (receivable) for this patient
     const accounts = await prisma.account.findMany({
-      where: scope === 'private' && !['admin', 'superadmin', 'financial'].includes(req.access.accountRole)
-        ? { professionalId: patient.professionalId, patientId, scope, type: 'receivable' }
-        : { patientId, scope, type: 'receivable', organizationId: req.access.organizationId || undefined },
+      where: { ...ownership, patientId, type: 'receivable' },
       orderBy: { dueDate: 'desc' },
     });
 
@@ -319,18 +312,10 @@ router.post('/bulk-pay', async (req, res) => {
     if (!Array.isArray(ids) || !ids.length) {
       return res.status(400).json({ error: 'IDs são obrigatórios' });
     }
-    if (!canAccessScope(req.access, 'finance:manage', 'private') && !canAccessScope(req.access, 'finance:manage', 'clinic')) {
-      return res.status(403).json({ error: 'Sem permissão para esta ação' });
-    }
-    const scope = req.body?.scope === 'clinic' ? 'clinic' : 'private';
+    const scopeWhere = manageWhere(req.access);
+    if (!scopeWhere) return res.status(403).json({ error: 'Sem permissão para esta ação' });
     const accessible = await prisma.account.findMany({
-      where: {
-        id: { in: ids },
-        scope,
-        ...(scope === 'private' && !['admin', 'superadmin', 'financial'].includes(req.access.accountRole)
-          ? { professionalId: req.access.userId }
-          : { organizationId: req.access.organizationId || undefined }),
-      },
+      where: { id: { in: ids }, ...scopeWhere },
       select: { id: true },
     });
     if (!accessible.length) return res.status(404).json({ error: 'Contas não encontradas' });
@@ -345,7 +330,7 @@ router.post('/bulk-pay', async (req, res) => {
       select: { type: true, notes: true },
     });
     for (const account of paidAccounts) await syncAppointmentPaymentStatus(account, prisma);
-    await logAudit(req, 'account.bulk_paid', 'Account', null, { count: result.count, scope });
+    await logAudit(req, 'account.bulk_paid', 'Account', null, { count: result.count });
     res.json({ message: 'Pagamentos registrados', count: result.count });
   } catch (err) {
     res.status(500).json({ error: 'Erro ao dar baixa nos pagamentos', details: err.message });
@@ -360,19 +345,10 @@ router.post('/bulk-charge', async (req, res) => {
       return res.status(400).json({ error: 'IDs são obrigatórios' });
     }
 
-    const scope = req.body?.scope === 'clinic' ? 'clinic' : 'private';
-    if (!canAccessScope(req.access, 'finance:manage', scope)) {
-      return res.status(403).json({ error: 'Sem permissão para esta ação' });
-    }
+    const scopeWhere = manageWhere(req.access);
+    if (!scopeWhere) return res.status(403).json({ error: 'Sem permissão para esta ação' });
     const accounts = await prisma.account.findMany({
-      where: {
-        id: { in: ids },
-        scope,
-        type: 'receivable',
-        ...(scope === 'private' && !['admin', 'superadmin', 'financial'].includes(req.access.accountRole)
-          ? { professionalId: req.access.userId }
-          : { organizationId: req.access.organizationId || undefined }),
-      },
+      where: { id: { in: ids }, ...scopeWhere, type: 'receivable' },
       include: { patient: { select: { id: true, name: true, phone: true, email: true } } }
     });
     if (!accounts.length) return res.status(404).json({ error: 'Contas não encontradas' });
@@ -412,16 +388,31 @@ router.post('/', requireScope('private', 'clinic'), async (req, res) => {
     if (!type || !description || !value || !dueDate) {
       return res.status(400).json({ error: 'Tipo, descrição, valor e vencimento são obrigatórios' });
     }
-    const scope = req.body?.scope === 'clinic' ? 'clinic' : 'private';
-    if (!canAccessScope(req.access, 'finance:manage', scope)) {
-      return res.status(403).json({ error: 'Escopo não permitido para este usuário' });
+    if (!manageWhere(req.access)) {
+      return res.status(403).json({ error: 'Sem permissão para lançar contas' });
+    }
+    // A cobrança fica no nome do psicólogo do paciente (ou de quem lança, se for psicólogo).
+    let professionalId = null;
+    if (patientId) {
+      const patient = await canAccessPatient(req.access, patientId, 'patient:read');
+      if (!patient) return res.status(404).json({ error: 'Paciente não encontrado nesta clínica' });
+      professionalId = patient.professionalId;
+    }
+    const requestedPro = req.body?.professionalId || req.body?.professional_id;
+    if (requestedPro) {
+      professionalId = await resolveProfessionalId(req.access, requestedPro, 'finance:manage');
+      if (!professionalId) return res.status(403).json({ error: 'Profissional fora da organização ou sem permissão' });
+    }
+    if (!professionalId) professionalId = req.access.userId;
+    if (!tenant.isOrgWide(req.access, 'finance') && professionalId !== req.access.userId) {
+      return res.status(403).json({ error: 'Você só pode lançar contas próprias' });
     }
 
     const account = await prisma.account.create({
       data: {
-        professionalId: req.body?.professionalId || req.access.userId,
+        professionalId,
         organizationId: req.access.organizationId,
-        scope,
+        scope: req.access.organizationId ? 'clinic' : 'private',
         type,
         description,
         value: parseFloat(value),
@@ -444,17 +435,8 @@ router.post('/', requireScope('private', 'clinic'), async (req, res) => {
 // PUT /api/accounts/:id
 router.put('/:id', async (req, res) => {
   try {
-    const existing = await prisma.account.findFirst({
-      where: { id: req.params.id }
-    });
-    if (!existing) return res.status(404).json({ error: 'Conta não encontrada' });
-    if (!canAccessScope(req.access, 'finance:manage', existing.scope || 'private')) {
-      return res.status(403).json({ error: 'Sem permissão para esta conta' });
-    }
-    if ((existing.scope || 'private') === 'private' && existing.professionalId !== req.access.userId && !['admin', 'superadmin', 'financial'].includes(req.access.accountRole)) {
-      return res.status(404).json({ error: 'Conta não encontrada' });
-    }
-    if ((existing.scope || 'private') === 'clinic' && (!req.access.organizationId || existing.organizationId !== req.access.organizationId)) {
+    const existing = await prisma.account.findFirst({ where: { id: req.params.id } });
+    if (!existing || !tenant.canManageAccount(req.access, existing)) {
       return res.status(404).json({ error: 'Conta não encontrada' });
     }
 
@@ -488,14 +470,7 @@ router.put('/:id', async (req, res) => {
 router.delete('/:id', async (req, res) => {
   try {
     const existing = await prisma.account.findFirst({ where: { id: req.params.id } });
-    if (!existing) return res.status(404).json({ error: 'Conta não encontrada' });
-    if (!canAccessScope(req.access, 'finance:manage', existing.scope || 'private')) {
-      return res.status(403).json({ error: 'Sem permissão para esta conta' });
-    }
-    if ((existing.scope || 'private') === 'private' && existing.professionalId !== req.access.userId && !['admin', 'superadmin', 'financial'].includes(req.access.accountRole)) {
-      return res.status(404).json({ error: 'Conta não encontrada' });
-    }
-    if ((existing.scope || 'private') === 'clinic' && (!req.access.organizationId || existing.organizationId !== req.access.organizationId)) {
+    if (!existing || !tenant.canManageAccount(req.access, existing)) {
       return res.status(404).json({ error: 'Conta não encontrada' });
     }
     await prisma.account.deleteMany({

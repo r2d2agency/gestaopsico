@@ -2,6 +2,7 @@ const express = require('express');
 const { authMiddleware } = require('../middleware/auth');
 const { loadAccess, requireClinicMember, requireCapability } = require('../middleware/access');
 const { logAudit } = require('../services/auditService');
+const { MembershipError, setMembership } = require('../services/membershipService');
 
 const router = express.Router();
 const prisma = require('../db');
@@ -9,11 +10,6 @@ const prisma = require('../db');
 router.use(authMiddleware);
 router.use(loadAccess);
 
-const CLINIC_MEMBER_ROLES = ['professional', 'secretary', 'financial', 'supervisor'];
-
-function sanitizeRole(role) {
-  return role === 'psychologist' ? 'professional' : role;
-}
 
 // GET /api/clinic/status
 router.get('/status', async (req, res) => {
@@ -35,6 +31,8 @@ router.get('/status', async (req, res) => {
         role: req.access.role,
         permissions: req.access.permissions,
         supervisorId: req.access.supervisorId,
+        isSupervisor: req.access.isSupervisor === true,
+        supervisedProfessionalIds: req.access.supervisedProfessionalIds,
       } : null,
     });
   } catch (err) {
@@ -140,45 +138,27 @@ router.post('/members', requireCapability('team:manage'), async (req, res) => {
   try {
     const { userId, role, supervisorId, permissions = [] } = req.body || {};
     if (!userId) return res.status(400).json({ error: 'userId é obrigatório' });
-    const sanitizedRole = sanitizeRole(role);
-    if (!CLINIC_MEMBER_ROLES.includes(sanitizedRole)) {
-      return res.status(400).json({ error: 'Perfil inválido para membro da clínica' });
-    }
     const user = await prisma.user.findFirst({
-      where: { id: userId, organizationId: req.access.organizationId, status: 'active' },
+      where: { id: userId, organizationId: req.access.organizationId, status: 'active', role: { notIn: ['superadmin', 'patient'] } },
       select: { id: true },
     });
     if (!user) return res.status(404).json({ error: 'Usuário não encontrado na organização' });
-    if (supervisorId) {
-      const supervisor = await prisma.clinicMember.findFirst({
-        where: { organizationId: req.access.organizationId, userId: supervisorId, status: 'active', role: { in: ['supervisor', 'admin'] } },
-        select: { id: true },
-      });
-      if (!supervisor) return res.status(400).json({ error: 'Supervisor inválido' });
-    }
 
-    const member = await prisma.clinicMember.upsert({
-      where: { organizationId_userId: { organizationId: req.access.organizationId, userId } },
-      create: {
-        organizationId: req.access.organizationId,
-        userId,
-        role: sanitizedRole,
-        supervisorId: supervisorId || null,
-        permissions,
-        createdBy: req.access.userId,
-      },
-      update: {
-        role: sanitizedRole,
-        supervisorId: supervisorId || null,
-        permissions,
-        status: 'active',
-        endedAt: null,
-      },
-      include: { user: { select: { id: true, name: true, email: true } } },
+    const member = await setMembership({
+      organizationId: req.access.organizationId,
+      userId,
+      role,
+      isSupervisor: req.body?.isSupervisor ?? req.body?.is_supervisor,
+      supervisorId: supervisorId || null,
+      permissions,
+      actorId: req.access.userId,
     });
-    await logAudit(req, 'clinic.member_updated', 'ClinicMember', member.id, { userId, role: sanitizedRole });
+    await logAudit(req, 'clinic.member_updated', 'ClinicMember', member.id, {
+      userId, role: member.role, isSupervisor: member.isSupervisor, supervisorId: member.supervisorId,
+    });
     res.status(201).json(member);
   } catch (err) {
+    if (err instanceof MembershipError) return res.status(err.status).json({ error: err.message });
     res.status(500).json({ error: 'Erro ao salvar membro da clínica', details: err.message });
   }
 });
@@ -220,7 +200,7 @@ router.post('/patient-links', requireClinicMember, requireCapability('patient:ma
     }
     const [patient, professional] = await Promise.all([
       prisma.patient.findFirst({
-        where: { id: patientId, scope: 'clinic', professional: { organizationId: req.access.organizationId } },
+        where: { id: patientId, organizationId: req.access.organizationId },
         select: { id: true },
       }),
       prisma.clinicMember.findFirst({

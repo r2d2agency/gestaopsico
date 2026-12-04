@@ -1,86 +1,83 @@
 const defaultPrisma = require('../db');
-const { canAccessScope, hasPermission } = require('../permissions');
+const { hasPermission, CLINICIAN_ROLES } = require('../permissions');
+const tenant = require('../tenant');
 
 /**
  * Cria os serviços de acesso com um cliente Prisma injetável. A injeção permite
  * testar negações de acesso sem banco de dados real.
+ *
+ * Todas as checagens passam por `src/tenant.js`: mesma organização e papel.
  */
 function createAccessService(prisma = defaultPrisma) {
   /**
    * Resolve um ID de profissional enviado pelo cliente. Nunca confia no valor
    * recebido sem verificar organização, vínculo ativo e papel do solicitante.
+   * Psicólogo só pode indicar a si mesmo; dono e secretária indicam qualquer
+   * psicólogo ativo da clínica.
    */
   async function resolveProfessionalId(context, requestedId, capability = 'agenda:manage') {
     if (!hasPermission(context, capability)) return null;
-    if (!requestedId || requestedId === 'all' || requestedId === context.userId) return context.userId;
-
-    const where = { id: requestedId, status: 'active' };
-    if (context.organizationId) where.organizationId = context.organizationId;
+    if (!requestedId || requestedId === 'all' || requestedId === context.userId) {
+      // Secretária e financeiro não atendem: precisam indicar o psicólogo.
+      return CLINICIAN_ROLES.includes(context.role) ? context.userId : null;
+    }
+    if (!context.organizationId) return null;
+    if (!tenant.isOrgWide(context, 'agenda')) return null;
 
     const professional = await prisma.user.findFirst({
-      where,
+      where: { id: requestedId, status: 'active', organizationId: context.organizationId },
       select: { id: true, role: true },
     });
     if (!professional) return null;
 
-    if (context.hasActiveClinicMember && context.organizationId) {
-      const member = await prisma.clinicMember.findFirst({
-        where: {
-          organizationId: context.organizationId,
-          userId: requestedId,
-          status: 'active',
-        },
-        select: { id: true },
-      });
-      if (!member) return null;
-    }
+    const member = await prisma.clinicMember.findFirst({
+      where: {
+        organizationId: context.organizationId,
+        userId: requestedId,
+        status: 'active',
+        role: { in: CLINICIAN_ROLES },
+      },
+      select: { id: true },
+    });
+    if (!member) return null;
     return requestedId;
   }
 
+  async function hasActiveLink(context, patientId) {
+    if (!context.organizationId || !prisma.patientClinicLink) return false;
+    const link = await prisma.patientClinicLink.findFirst({
+      where: {
+        organizationId: context.organizationId,
+        patientId,
+        professionalId: context.userId,
+        OR: [{ validUntil: null }, { validUntil: { gt: new Date() } }],
+      },
+      select: { id: true },
+    });
+    return Boolean(link);
+  }
+
   async function canAccessPatient(context, patientId, capability = 'patient:read') {
+    if (!patientId) return null;
     const patient = await prisma.patient.findFirst({
       where: { id: patientId },
-      select: { id: true, professionalId: true, scope: true },
+      select: { id: true, professionalId: true, organizationId: true, scope: true },
     });
-    if (!patient || !canAccessScope(context, capability, patient.scope)) return null;
-
-    if (patient.scope === 'private') return patient;
-
-    if (context.hasActiveClinicMember && context.organizationId) {
-      const link = await prisma.patientClinicLink.findFirst({
-        where: {
-          organizationId: context.organizationId,
-          patientId,
-          professionalId: context.userId,
-          validUntil: null,
-        },
-      });
-      if (link) return patient;
-    }
-
-    if (!hasPermission(context, 'patient:read')) return null;
-    if (patient.professionalId === context.userId) return patient;
-    return ['admin', 'superadmin', 'financial', 'supervisor', 'secretary', 'secretary_financial'].includes(context.role) ? patient : null;
+    if (!patient || !tenant.sameTenant(context, patient)) return null;
+    const check = capability === 'patient:manage' ? tenant.canManagePatient : tenant.canReadPatient;
+    if (check(context, patient)) return patient;
+    if (await hasActiveLink(context, patientId) && check(context, patient, { linked: true })) return patient;
+    return null;
   }
 
   async function canAccessAppointment(context, appointmentId, capability = 'agenda:read') {
     const appointment = await prisma.appointment.findFirst({
       where: { id: appointmentId },
-      select: { id: true, professionalId: true, scope: true, patientId: true },
+      select: { id: true, professionalId: true, organizationId: true, scope: true, patientId: true },
     });
-    if (!appointment || !canAccessScope(context, capability, appointment.scope)) return null;
-
-    if (appointment.scope === 'private') {
-      return appointment.professionalId === context.userId ? appointment : null;
-    }
-    if (context.organizationId) {
-      const org = await prisma.organization.findUnique({
-        where: { id: context.organizationId },
-        select: { id: true },
-      });
-      if (!org) return null;
-    }
-    return appointment;
+    if (!appointment) return null;
+    const check = capability === 'agenda:manage' ? tenant.canManageAppointment : tenant.canReadAppointment;
+    return check(context, appointment) ? appointment : null;
   }
 
   async function canAccessRecord(context, recordId, capability = 'record:read') {
@@ -89,24 +86,15 @@ function createAccessService(prisma = defaultPrisma) {
       select: {
         id: true,
         professionalId: true,
+        organizationId: true,
         scope: true,
         patientId: true,
         appointmentId: true,
       },
     });
-    if (!record || !canAccessScope(context, capability, record.scope)) return null;
-
-    if (record.scope === 'private') {
-      return record.professionalId === context.userId ? record : null;
-    }
-    if (record.professionalId === context.userId) return record;
-
-    if (context.role === 'supervisor' && context.organizationId) {
-      if (!context.supervisedProfessionalIds?.includes(record.professionalId)) return null;
-      return record;
-    }
-    if (['admin', 'superadmin'].includes(context.role) && context.organizationId) return record;
-    return null;
+    if (!record) return null;
+    const check = capability === 'record:write' ? tenant.canWriteRecord : tenant.canReadRecord;
+    return check(context, record) ? record : null;
   }
 
   return {

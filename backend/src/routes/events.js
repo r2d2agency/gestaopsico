@@ -44,11 +44,11 @@ router.post('/', async (req, res) => {
 // GET /api/events/:id
 router.get('/:id', async (req, res) => {
   try {
-    const event = await prisma.event.findUnique({
-      where: { id: req.params.id },
+    const event = await prisma.event.findFirst({
+      where: { id: req.params.id, professionalId: req.userId },
       include: {
         participations: {
-          include: { patient: true }
+          include: { patient: { select: { id: true, name: true, phone: true, email: true } } }
         }
       }
     });
@@ -63,6 +63,11 @@ router.get('/:id', async (req, res) => {
 router.post('/:id/participation', async (req, res) => {
   try {
     const { patientId, status } = req.body;
+    const [event, patient] = await Promise.all([
+      prisma.event.findFirst({ where: { id: req.params.id, professionalId: req.userId }, select: { id: true } }),
+      prisma.patient.findFirst({ where: { id: patientId || undefined, professionalId: req.userId }, select: { id: true } }),
+    ]);
+    if (!event || !patient || !patientId) return res.status(404).json({ error: 'Evento ou paciente não encontrado' });
     const participation = await prisma.eventParticipation.upsert({
       where: {
         eventId_patientId: {

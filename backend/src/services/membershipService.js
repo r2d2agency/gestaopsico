@@ -1,0 +1,87 @@
+const defaultPrisma = require('../db');
+const { CLINICIAN_ROLES } = require('../permissions');
+
+/** Papéis que podem ser atribuídos a um membro da clínica. */
+const MEMBER_ROLES = ['admin', 'professional', 'secretary', 'financial', 'secretary_financial'];
+
+class MembershipError extends Error {
+  constructor(message, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/**
+ * Normaliza o papel recebido. "supervisor" (legado) vira psicólogo com a
+ * marcação de supervisor; "psychologist" vira "professional".
+ */
+function normalizeMemberInput({ role, isSupervisor }) {
+  let normalizedRole = role === 'psychologist' ? 'professional' : role;
+  let supervisor = Boolean(isSupervisor);
+  if (normalizedRole === 'supervisor') {
+    normalizedRole = 'professional';
+    supervisor = true;
+  }
+  if (!MEMBER_ROLES.includes(normalizedRole)) {
+    throw new MembershipError('Perfil inválido. Use: dono, psicólogo, secretária, financeiro ou secretária+financeiro.');
+  }
+  // Só psicólogos (e o dono) podem supervisionar.
+  if (supervisor && !CLINICIAN_ROLES.includes(normalizedRole)) {
+    throw new MembershipError('Somente psicólogos podem ser supervisores');
+  }
+  return { role: normalizedRole, isSupervisor: supervisor };
+}
+
+/**
+ * Grava o vínculo do usuário com a clínica e espelha o papel em users.role,
+ * para que exista uma única fonte de papel.
+ */
+async function setMembership(prisma, { organizationId, userId, role, isSupervisor, supervisorId, permissions, actorId }) {
+  const normalized = normalizeMemberInput({ role, isSupervisor });
+
+  if (supervisorId) {
+    if (supervisorId === userId) throw new MembershipError('O psicólogo não pode supervisionar a si mesmo');
+    if (normalized.role !== 'professional') throw new MembershipError('Só psicólogos têm supervisor');
+    const supervisor = await prisma.clinicMember.findFirst({
+      where: {
+        organizationId,
+        userId: supervisorId,
+        status: 'active',
+        OR: [{ isSupervisor: true }, { role: 'admin' }],
+      },
+      select: { id: true },
+    });
+    if (!supervisor) throw new MembershipError('Supervisor inválido: marque o psicólogo como supervisor antes');
+  }
+
+  const data = {
+    role: normalized.role,
+    isSupervisor: normalized.isSupervisor,
+    supervisorId: supervisorId || null,
+    ...(Array.isArray(permissions) ? { permissions } : {}),
+  };
+
+  const member = await prisma.clinicMember.upsert({
+    where: { organizationId_userId: { organizationId, userId } },
+    create: { organizationId, userId, ...data, status: 'active', createdBy: actorId || null },
+    update: { ...data, status: 'active', endedAt: null },
+    include: { user: { select: { id: true, name: true, email: true } } },
+  });
+  await prisma.user.update({ where: { id: userId }, data: { role: normalized.role } });
+
+  // Quem deixa de ser supervisor deixa de supervisionar.
+  if (!normalized.isSupervisor && normalized.role !== 'admin') {
+    await prisma.clinicMember.updateMany({
+      where: { organizationId, supervisorId: userId },
+      data: { supervisorId: null },
+    });
+  }
+  return member;
+}
+
+module.exports = {
+  MEMBER_ROLES,
+  MembershipError,
+  normalizeMemberInput,
+  setMembership: (args, prisma = defaultPrisma) => setMembership(prisma, args),
+};

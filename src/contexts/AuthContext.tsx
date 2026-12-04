@@ -9,6 +9,10 @@ interface User {
   crp?: string;
   phone?: string;
   specialty?: string;
+  /** Psicólogo que supervisiona outros (lê prontuários dos supervisionados). */
+  is_supervisor?: boolean;
+  /** Capacidades efetivas devolvidas por /auth/me. */
+  permissions?: string[];
 }
 
 interface AuthContextType {

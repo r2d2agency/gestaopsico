@@ -3,6 +3,7 @@ const bcrypt = require('bcryptjs');
 const { authMiddleware } = require('../middleware/auth');
 const { loadAccess, requireAnyCapability } = require('../middleware/access');
 const { logAudit } = require('../services/auditService');
+const { MembershipError, normalizeMemberInput, setMembership } = require('../services/membershipService');
 
 const router = express.Router();
 const prisma = require('../db');
@@ -25,13 +26,29 @@ router.get('/', async (req, res) => {
         select: {
           id: true, name: true, email: true, role: true, status: true,
           crp: true, phone: true, specialty: true, createdAt: true,
-          _count: { select: { patients: true, appointments: true } }
+          _count: { select: { patients: true, appointments: true } },
+          clinicMemberships: {
+            where: { organizationId: req.userOrgId },
+            select: { id: true, role: true, status: true, isSupervisor: true, supervisorId: true },
+          },
         },
         orderBy: { createdAt: 'desc' }
       }),
       prisma.user.count({ where })
     ]);
-    res.json({ data, total });
+    res.json({
+      data: data.map(({ clinicMemberships, ...user }) => {
+        const member = clinicMemberships[0] || null;
+        return {
+          ...user,
+          memberId: member?.id || null,
+          memberStatus: member?.status || null,
+          isSupervisor: Boolean(member?.isSupervisor),
+          supervisorId: member?.supervisorId || null,
+        };
+      }),
+      total,
+    });
   } catch (err) {
     res.status(500).json({ error: 'Erro ao listar equipe', details: err.message });
   }
@@ -52,9 +69,11 @@ router.post('/', async (req, res) => {
       return res.status(400).json({ error: 'Nome, email e senha são obrigatórios' });
     }
 
-    const allowedRoles = ['professional', 'secretary', 'financial', 'secretary_financial'];
-    if (!allowedRoles.includes(role)) {
-      return res.status(400).json({ error: 'Perfil inválido. Permitidos: profissional, secretária, financeiro, secretária+financeiro.' });
+    let normalized;
+    try {
+      normalized = normalizeMemberInput({ role, isSupervisor: req.body?.isSupervisor ?? req.body?.is_supervisor });
+    } catch (err) {
+      return res.status(400).json({ error: err.message });
     }
 
     const existing = await prisma.user.findUnique({ where: { email } });
@@ -71,16 +90,29 @@ router.post('/', async (req, res) => {
     }
 
     const passwordHash = await bcrypt.hash(password, 10);
-    const user = await prisma.user.create({
-      data: {
-        name, email, passwordHash, role, status: 'active',
-        organizationId: req.userOrgId, crp, phone, specialty,
-      },
-      select: { id: true, name: true, email: true, role: true, status: true, crp: true, phone: true, specialty: true }
+    const user = await prisma.$transaction(async (tx) => {
+      const created = await tx.user.create({
+        data: {
+          name, email, passwordHash, role: normalized.role, status: 'active',
+          organizationId: req.userOrgId, crp, phone, specialty,
+        },
+        select: { id: true, name: true, email: true, role: true, status: true, crp: true, phone: true, specialty: true }
+      });
+      await setMembership({
+        organizationId: req.userOrgId,
+        userId: created.id,
+        role: normalized.role,
+        isSupervisor: normalized.isSupervisor,
+        supervisorId: req.body?.supervisorId || req.body?.supervisor_id || null,
+        actorId: req.access.userId,
+      }, tx);
+      return created;
     });
+    await logAudit(req, 'team.member_created', 'User', user.id, { role: user.role });
 
-    res.status(201).json(user);
+    res.status(201).json({ ...user, isSupervisor: normalized.isSupervisor });
   } catch (err) {
+    if (err instanceof MembershipError) return res.status(err.status).json({ error: err.message });
     res.status(500).json({ error: 'Erro ao criar membro da equipe', details: err.message });
   }
 });
@@ -109,6 +141,35 @@ router.patch('/:id/password', async (req, res) => {
   }
 });
 
+// PATCH /api/team/:id/role - muda papel, marcação de supervisor e supervisor
+router.patch('/:id/role', async (req, res) => {
+  try {
+    if (req.params.id === req.access.userId) {
+      return res.status(400).json({ error: 'Você não pode alterar o próprio perfil' });
+    }
+    const target = await prisma.user.findFirst({
+      where: { id: req.params.id, organizationId: req.access.organizationId, role: { notIn: ['superadmin', 'patient'] } },
+      select: { id: true, role: true },
+    });
+    if (!target) return res.status(404).json({ error: 'Usuário não encontrado' });
+    const member = await setMembership({
+      organizationId: req.access.organizationId,
+      userId: target.id,
+      role: req.body?.role || target.role,
+      isSupervisor: req.body?.isSupervisor ?? req.body?.is_supervisor,
+      supervisorId: req.body?.supervisorId ?? req.body?.supervisor_id ?? null,
+      actorId: req.access.userId,
+    });
+    await logAudit(req, 'team.role_changed', 'User', target.id, {
+      role: member.role, isSupervisor: member.isSupervisor, supervisorId: member.supervisorId,
+    });
+    res.json(member);
+  } catch (err) {
+    if (err instanceof MembershipError) return res.status(err.status).json({ error: err.message });
+    res.status(500).json({ error: 'Erro ao alterar perfil', details: err.message });
+  }
+});
+
 // PATCH /api/team/:id/status
 router.patch('/:id/status', async (req, res) => {
   try {
@@ -121,10 +182,17 @@ router.patch('/:id/status', async (req, res) => {
       select: { id: true },
     });
     if (!existing) return res.status(404).json({ error: 'Usuário não encontrado' });
+    if (existing.id === req.access.userId) {
+      return res.status(400).json({ error: 'Você não pode desativar a si mesmo' });
+    }
     const user = await prisma.user.update({
       where: { id: existing.id },
       data: { status },
       select: { id: true, name: true, email: true, role: true, status: true }
+    });
+    await prisma.clinicMember.updateMany({
+      where: { organizationId: req.access.organizationId, userId: existing.id },
+      data: status === 'active' ? { status: 'active', endedAt: null } : { status: 'suspended' },
     });
     await logAudit(req, 'team.status_changed', 'User', user.id, { status });
     res.json(user);

@@ -2,32 +2,17 @@ const express = require('express');
 
 const { authMiddleware } = require('../middleware/auth');
 const { loadAccess, requireScope } = require('../middleware/access');
-const { canAccessScope } = require('../permissions');
-const { resolveProfessionalId } = require('../services/accessService');
+const { hasPermission } = require('../permissions');
+const { canAccessPatient, resolveProfessionalId } = require('../services/accessService');
+const tenant = require('../tenant');
 const { logAudit } = require('../services/auditService');
 
 const router = express.Router();
 const prisma = require('../db');
 
-function requestedScope(req, fallback = 'private') {
-  return req.query?.scope === 'clinic' || req.body?.scope === 'clinic' || req.params?.scope === 'clinic' ? 'clinic' : fallback;
-}
-
+/** Carrega o paciente só se ele for da mesma clínica e visível para o papel. */
 async function assertPatientOwnership(context, id, capability = 'patient:read') {
-  const patient = await prisma.patient.findFirst({
-    where: { id },
-    include: { professional: { select: { id: true, organizationId: true } } },
-  });
-  if (!patient) return null;
-  if (patient.scope === 'private') {
-    if (patient.professionalId === context.userId) return patient;
-    if (['admin', 'superadmin', 'secretary', 'secretary_financial'].includes(context.accountRole)) return patient;
-    return null;
-  }
-  if (!canAccessScope(context, capability, patient.scope)) return null;
-  if (context.organizationId && patient.professional.organizationId !== context.organizationId) return null;
-  if (context.role === 'professional' && patient.professionalId !== context.userId && capability !== 'patient:read') return null;
-  return patient;
+  return canAccessPatient(context, id, capability);
 }
 
 // PUBLIC: GET /api/pacientes/registration/:token
@@ -89,9 +74,9 @@ router.use(authMiddleware);
 router.use(loadAccess);
 
 // Helper: map camelCase Prisma output to snake_case for frontend
-function mapPatient(p) {
+function mapPatient(p, ctx) {
   if (!p) return p;
-  return {
+  const mapped = {
     id: p.id,
     name: p.name,
     nickname: p.nickname,
@@ -132,7 +117,15 @@ function mapPatient(p) {
     tags: p.tags || [],
     is_mentorado: p.isMentorado || false,
     eventParticipations: p.eventParticipations || [],
+    professional: p.professional ? { id: p.professional.id, name: p.professional.name } : undefined,
   };
+  if (ctx && !tenant.canSeeClinicalData(ctx)) {
+    // Secretária e financeiro veem só dados cadastrais e de cobrança.
+    for (const key of ['clinical_notes', 'health_history', 'medications', 'allergies', 'emotional_patterns', 'triggers', 'defense_mechanisms']) {
+      delete mapped[key];
+    }
+  }
+  return mapped;
 }
 
 function mapInput(body) {
@@ -174,6 +167,14 @@ function mapInput(body) {
   return data;
 }
 
+/** Secretária e financeiro não gravam campos clínicos do paciente. */
+function clinicalSafeInput(ctx, data) {
+  if (tenant.canSeeClinicalData(ctx)) return data;
+  const safe = { ...data };
+  for (const field of tenant.CLINICAL_PATIENT_FIELDS) delete safe[field];
+  return safe;
+}
+
 // CPF validation
 function isValidCPF(cpf) {
   const cleaned = (cpf || '').replace(/\D/g, '');
@@ -199,24 +200,10 @@ router.get('/', requireScope('private', 'clinic'), async (req, res) => {
       return res.status(401).json({ error: 'Não autorizado' });
     }
 
-    const scope = requestedScope(req, 'private');
-    if (!canAccessScope(req.access, 'patient:read', scope)) {
-      return res.status(403).json({ error: 'Escopo não permitido para este usuário' });
-    }
-
-    const where = { scope };
-
-    if (scope === 'private' && ['superadmin', 'admin', 'secretary', 'financial', 'secretary_financial'].includes(req.access.accountRole)) {
-      if (req.access.organizationId) {
-        where.professional = { organizationId: req.access.organizationId };
-      }
-    } else if (scope === 'private') {
-      where.professionalId = req.access.userId;
-    } else if (!req.access.organizationId) {
-      return res.status(403).json({ error: 'Organização não encontrada' });
-    } else {
-      where.professional = { organizationId: req.access.organizationId };
-    }
+    const where = tenant.patientWhere(req.access);
+    if (!where) return res.status(403).json({ error: 'Sem permissão para listar pacientes' });
+    const filterProfessional = req.query?.professionalId || req.query?.professional_id;
+    if (filterProfessional && filterProfessional !== 'all') where.professionalId = filterProfessional;
 
     if (status) where.status = status;
     if (search && typeof search === 'string') {
@@ -236,7 +223,7 @@ router.get('/', requireScope('private', 'clinic'), async (req, res) => {
       orderBy: { createdAt: 'desc' }
     });
 
-    const mappedPatients = (patients || []).map(mapPatient);
+    const mappedPatients = (patients || []).map((p) => mapPatient(p, req.access));
     res.json(mappedPatients);
   } catch (err) {
     console.error('Error listing patients:', err);
@@ -256,12 +243,13 @@ router.get('/:id', async (req, res) => {
     const patient = await prisma.patient.findFirst({
       where: { id: req.params.id },
       include: {
-        appointments: { orderBy: { date: 'desc' }, take: 10 },
+        professional: { select: { id: true, name: true } },
+        appointments: { where: tenant.appointmentWhere(req.access) || { id: { in: [] } }, orderBy: { date: 'desc' }, take: 10 },
         eventParticipations: { include: { event: true } }
       }
     });
     if (!patient) return res.status(404).json({ error: 'Paciente não encontrado' });
-    res.json(mapPatient(patient));
+    res.json(mapPatient(patient, req.access));
   } catch (err) {
     res.status(500).json({ error: 'Erro ao buscar paciente' });
   }
@@ -294,7 +282,7 @@ router.get('/validate-cpf/:cpf', async (req, res) => {
   if (!isValidCPF(cpf)) return res.json({ valid: false, message: 'CPF inválido' });
   // Check if already exists FOR THIS PROFESSIONAL only
   const existing = await prisma.patient.findFirst({
-    where: { cpf: { contains: cpf }, professionalId: req.userId }
+    where: { cpf: { contains: cpf }, professionalId: req.query?.professionalId || req.userId, ...tenant.orgFilter(req.access) }
   });
   if (existing) {
     return res.json({ valid: true, exists: true, message: 'CPF já cadastrado para este profissional' });
@@ -305,13 +293,13 @@ router.get('/validate-cpf/:cpf', async (req, res) => {
 // POST /api/pacientes
 router.post('/', requireScope('private', 'clinic'), async (req, res) => {
   try {
-    const scope = requestedScope(req, 'private');
-    if (!canAccessScope(req.access, 'patient:manage', scope)) {
-      return res.status(403).json({ error: 'Escopo não permitido para este usuário' });
+    if (!hasPermission(req.access, 'patient:manage')) {
+      return res.status(403).json({ error: 'Sem permissão para cadastrar pacientes' });
     }
-    const data = mapInput(req.body);
-    data.scope = scope;
-    const isSecretary = ['secretary', 'secretary_financial'].includes(req.access.accountRole);
+    const data = clinicalSafeInput(req.access, mapInput(req.body));
+    data.scope = req.access.organizationId ? 'clinic' : 'private';
+    if (req.access.organizationId) data.organizationId = req.access.organizationId;
+    const isSecretary = !tenant.canSeeClinicalData(req.access);
     if (req.body.professional_id) {
       const professionalId = await resolveProfessionalId(req.access, req.body.professional_id, 'patient:manage');
       if (!professionalId) return res.status(403).json({ error: 'Profissional fora da organização ou sem permissão' });
@@ -325,7 +313,7 @@ router.post('/', requireScope('private', 'clinic'), async (req, res) => {
     if (data.cpf && !isValidCPF(data.cpf)) return res.status(400).json({ error: 'CPF inválido' });
     const patient = await prisma.patient.create({ data });
     await logAudit(req, 'patient.created', 'Patient', patient.id, { scope: patient.scope, professionalId: patient.professionalId });
-    res.status(201).json(mapPatient(patient));
+    res.status(201).json(mapPatient(patient, req.access));
   } catch (err) {
     if (err.code === 'P2002' && (err.meta?.target?.includes('cpf') || err.meta?.target?.includes('patients_cpf_professional_id_key'))) {
       return res.status(400).json({ error: 'CPF já cadastrado para este profissional' });
@@ -337,7 +325,7 @@ router.post('/', requireScope('private', 'clinic'), async (req, res) => {
 // PUT /api/pacientes/:id
 router.put('/:id', async (req, res) => {
   try {
-    const data = mapInput(req.body);
+    const data = clinicalSafeInput(req.access, mapInput(req.body));
     const existing = await assertPatientOwnership(req.access, req.params.id, 'patient:manage');
     if (!existing) return res.status(404).json({ error: 'Paciente não encontrado' });
     if (req.body.professional_id) {
@@ -347,7 +335,7 @@ router.put('/:id', async (req, res) => {
     }
     const updated = await prisma.patient.update({ where: { id: existing.id }, data });
     await logAudit(req, 'patient.updated', 'Patient', existing.id, { scope: existing.scope });
-    res.json(mapPatient(updated));
+    res.json(mapPatient(updated, req.access));
   } catch (err) {
     res.status(500).json({ error: 'Erro ao atualizar paciente' });
   }

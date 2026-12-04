@@ -2,8 +2,30 @@ const express = require('express');
 
 const { authMiddleware } = require('../middleware/auth');
 const { loadAccess, requireScope } = require('../middleware/access');
-const { canAccessScope } = require('../permissions');
-const { canAccessRecord } = require('../services/accessService');
+const { canAccessPatient, canAccessRecord } = require('../services/accessService');
+const tenant = require('../tenant');
+
+const RECORD_FIELDS = [
+  'appointmentId', 'patientId', 'coupleId', 'type', 'content', 'aiContent', 'complaint',
+  'keyPoints', 'clinicalObservations', 'interventions', 'evolution', 'nextSteps',
+  'privateNotes', 'modality', 'aiClinicalSupport', 'themes', 'date',
+];
+
+/** Aceita só os campos editáveis do prontuário (nada de professionalId, scope etc.). */
+function pickRecordFields(body = {}) {
+  const data = {};
+  for (const field of RECORD_FIELDS) {
+    if (body[field] !== undefined) data[field] = body[field];
+  }
+  if (data.date) data.date = new Date(data.date);
+  return data;
+}
+
+/** Anotações privadas são só do autor; dono e supervisor não as veem. */
+function hidePrivateNotes(context, record) {
+  if (!record || record.professionalId === context.userId) return record;
+  return { ...record, privateNotes: null };
+}
 const { logAudit } = require('../services/auditService');
 
 const router = express.Router();
@@ -12,26 +34,15 @@ const prisma = require('../db');
 router.use(authMiddleware);
 router.use(loadAccess);
 
-function recordScope(req, fallback = 'private') {
-  return req.query?.scope === 'clinic' || req.body?.scope === 'clinic' ? 'clinic' : fallback;
-}
-
-function recordWhere(context, scope) {
-  if (!canAccessScope(context, 'record:read', scope)) return null;
-  if (scope === 'private') {
-    return context.role === 'admin' || context.role === 'superadmin'
-      ? { scope, professional: { organizationId: context.organizationId } }
-      : { scope, professionalId: context.userId };
-  }
-  return { scope, professional: { organizationId: context.organizationId } };
+function recordWhere(context) {
+  return tenant.recordWhere(context);
 }
 
 // GET /api/prontuarios
 router.get('/', requireScope('private', 'clinic'), async (req, res) => {
   try {
     const { patientId, coupleId } = req.query;
-    const scope = recordScope(req, 'private');
-    const where = recordWhere(req.access, scope);
+    const where = recordWhere(req.access);
     if (!where) return res.status(403).json({ error: 'Sem permissão para este escopo' });
     if (patientId) where.patientId = patientId;
     if (coupleId) where.coupleId = coupleId;
@@ -46,7 +57,7 @@ router.get('/', requireScope('private', 'clinic'), async (req, res) => {
       },
       orderBy: { date: 'desc' }
     });
-    res.json(records);
+    res.json(records.map((r) => hidePrivateNotes(req.access, r)));
   } catch (err) {
     res.status(500).json({ error: 'Erro ao listar prontuários' });
   }
@@ -55,8 +66,7 @@ router.get('/', requireScope('private', 'clinic'), async (req, res) => {
 // GET /api/prontuarios/patient-timeline/:patientId
 router.get('/patient-timeline/:patientId', requireScope('private', 'clinic'), async (req, res) => {
   try {
-    const scope = recordScope(req, 'private');
-    const where = recordWhere(req.access, scope);
+    const where = recordWhere(req.access);
     if (!where) return res.status(403).json({ error: 'Sem permissão para este escopo' });
     const records = await prisma.record.findMany({
       where: { ...where, patientId: req.params.patientId },
@@ -77,7 +87,7 @@ router.get('/patient-timeline/:patientId', requireScope('private', 'clinic'), as
     });
 
     res.json({
-      records,
+      records: records.map((r) => hidePrivateNotes(req.access, r)),
       totalSessions: records.length,
       themes: Object.entries(themesMap).map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count),
     });
@@ -90,8 +100,7 @@ router.get('/patient-timeline/:patientId', requireScope('private', 'clinic'), as
 router.get('/clinical-dashboard', requireScope('private', 'clinic'), async (req, res) => {
   try {
     const { patientId } = req.query;
-    const scope = recordScope(req, 'private');
-    const scoped = recordWhere(req.access, scope);
+    const scoped = recordWhere(req.access);
     if (!scoped) return res.status(403).json({ error: 'Sem permissão para este escopo' });
     const now = new Date();
     const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
@@ -176,8 +185,10 @@ router.get('/:id', async (req, res) => {
       scope: record.scope,
       patientId: record.patientId,
       appointmentId: record.appointmentId,
+      authorId: record.professionalId,
     });
-    res.json(record);
+    record.patient = tenant.stripClinicalPatientFields(req.access, record.patient);
+    res.json(hidePrivateNotes(req.access, record));
   } catch (err) {
     res.status(500).json({ error: 'Erro ao buscar prontuário' });
   }
@@ -186,12 +197,23 @@ router.get('/:id', async (req, res) => {
 // POST /api/prontuarios
 router.post('/', requireScope('private', 'clinic'), async (req, res) => {
   try {
-    if (!canAccessScope(req.access, 'record:write', recordScope(req, 'private'))) {
-      return res.status(403).json({ error: 'Escopo não permitido para este usuário' });
+    if (!tenant.canSeeClinicalData(req.access)) {
+      return res.status(403).json({ error: 'Sem permissão para registrar prontuário' });
     }
-    const data = { ...req.body, professionalId: req.access.userId, scope: recordScope(req, 'private') };
-    delete data.organizationId;
-    if (data.date) data.date = new Date(data.date);
+    const data = pickRecordFields(req.body);
+    data.professionalId = req.access.userId;
+    data.scope = req.access.organizationId ? 'clinic' : 'private';
+    if (req.access.organizationId) data.organizationId = req.access.organizationId;
+    if (data.patientId && !(await canAccessPatient(req.access, data.patientId, 'patient:read'))) {
+      return res.status(404).json({ error: 'Paciente não encontrado nesta clínica' });
+    }
+    if (data.appointmentId) {
+      const appointment = await prisma.appointment.findFirst({
+        where: { id: data.appointmentId, professionalId: req.access.userId },
+        select: { id: true },
+      });
+      if (!appointment) return res.status(404).json({ error: 'Consulta não encontrada' });
+    }
     const record = await prisma.record.create({ data });
     await logAudit(req, 'record.created', 'Record', record.id, {
       scope: record.scope,
@@ -210,8 +232,10 @@ router.put('/:id', async (req, res) => {
   try {
     const allowed = await canAccessRecord(req.access, req.params.id, 'record:write');
     if (!allowed) return res.status(404).json({ error: 'Prontuário não encontrado' });
-    const updateData = { ...req.body };
-    if (updateData.date) updateData.date = new Date(updateData.date);
+    const updateData = pickRecordFields(req.body);
+    delete updateData.patientId;
+    delete updateData.appointmentId;
+    delete updateData.coupleId;
     updateData.updatedAt = new Date();
 
     const record = await prisma.record.updateMany({
@@ -321,7 +345,7 @@ router.post('/:id/clinical-support', async (req, res) => {
 
     // Get previous records for this patient for evolution analysis
     const previousRecords = record.patientId ? await prisma.record.findMany({
-      where: { patientId: record.patientId, scope: record.scope, professionalId: record.scope === 'private' ? record.professionalId : undefined, date: { lt: record.date } },
+      where: { ...recordWhere(req.access), patientId: record.patientId, date: { lt: record.date } },
       orderBy: { date: 'desc' },
       take: 5,
       select: { date: true, content: true, complaint: true, keyPoints: true, themes: true, evolution: true }
@@ -374,8 +398,7 @@ Responda em formato organizado e conciso. Sempre deixe claro que são sugestões
 // POST /api/prontuarios/patient-analysis/:patientId - AI analysis of patient evolution
 router.post('/patient-analysis/:patientId', requireScope('private', 'clinic'), async (req, res) => {
   try {
-    const scope = recordScope(req, 'private');
-    const scoped = recordWhere(req.access, scope);
+    const scoped = recordWhere(req.access);
     if (!scoped) return res.status(403).json({ error: 'Sem permissão para este escopo' });
     const records = await prisma.record.findMany({
       where: { ...scoped, patientId: req.params.patientId },

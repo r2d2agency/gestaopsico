@@ -6,49 +6,46 @@
  * do banco e chama as funções exportadas aqui.
  */
 
-const CLINIC_ROLES = ['admin', 'professional', 'secretary', 'financial', 'supervisor'];
+const CLINIC_ROLES = ['admin', 'professional', 'secretary', 'financial', 'secretary_financial'];
 const OWNER_ROLES = ['admin', 'superadmin'];
-const CLINICAL_READ_ROLES = ['professional', 'supervisor', 'admin', 'superadmin'];
-const CLINICAL_WRITE_ROLES = ['professional', 'admin', 'superadmin'];
-const AGENDA_MANAGE_ROLES = ['admin', 'superadmin', 'secretary', 'professional'];
-const FINANCE_MANAGE_ROLES = ['admin', 'superadmin', 'financial'];
+const SECRETARY_ROLES = ['secretary', 'secretary_financial'];
+const CLINICIAN_ROLES = ['professional', ...OWNER_ROLES];
 
 const CAPABILITIES = {
   'clinic:manage': [...OWNER_ROLES],
   'team:manage': [...OWNER_ROLES],
   'agenda:read': [...CLINIC_ROLES, 'superadmin'],
-  'agenda:manage': AGENDA_MANAGE_ROLES,
+  'agenda:manage': [...CLINICIAN_ROLES, ...SECRETARY_ROLES],
   'patient:read': [...CLINIC_ROLES, 'superadmin'],
-  'patient:manage': [...OWNER_ROLES, 'secretary', 'professional', 'supervisor'],
-  'record:read': CLINICAL_READ_ROLES,
-  'record:write': CLINICAL_WRITE_ROLES,
-  'finance:read': [...OWNER_ROLES, 'financial', 'professional', 'secretary', 'superadmin'],
-  'finance:manage': [...FINANCE_MANAGE_ROLES, 'secretary'],
-  'payout:manage': [...OWNER_ROLES, 'financial', 'superadmin'],
-  'audit:read': [...OWNER_ROLES, 'superadmin'],
+  'patient:manage': [...CLINICIAN_ROLES, ...SECRETARY_ROLES],
+  // Prontuário é sigiloso: só psicólogos (e o dono). Supervisor é um psicólogo
+  // com marcação is_supervisor e lê os prontuários dos supervisionados.
+  'record:read': [...CLINICIAN_ROLES],
+  'record:write': [...CLINICIAN_ROLES],
+  'finance:read': [...CLINIC_ROLES, 'superadmin'],
+  // Psicólogo gerencia só as próprias cobranças (filtro em tenant.js).
+  'finance:manage': [...CLINICIAN_ROLES, 'financial', ...SECRETARY_ROLES],
+  'payout:manage': [...OWNER_ROLES, 'financial'],
+  'audit:read': [...OWNER_ROLES],
 };
 
+/** Papéis legados: "psychologist" e "supervisor" viram "professional". */
 function normalizeRole(role) {
-  return role === 'psychologist' ? 'professional' : role;
+  return role === 'psychologist' || role === 'supervisor' ? 'professional' : role;
 }
 
 function hasCapability(role, capability, permissions = []) {
   const normalized = normalizeRole(role);
   if (!CAPABILITIES[capability]) return false;
   if (CAPABILITIES[capability].includes(normalized)) return true;
-  if (normalized === 'secretary_financial') {
-    return ['finance:read', 'finance:manage', 'agenda:read', 'agenda:manage', 'patient:read', 'patient:manage'].includes(capability);
-  }
-  return permissions.includes(capability);
+  return Array.isArray(permissions) && permissions.includes(capability);
 }
 
 function canUseScope(context, scope) {
   const requested = scope || 'private';
   if (requested === 'private') return true;
   if (requested !== 'clinic') return false;
-  if (!context || context.mode === 'individual') return false;
-  if (context.mode === 'hybrid' || context.mode === 'clinic') return context.hasActiveClinicMember === true;
-  return false;
+  return Boolean(context?.organizationId) && context.hasActiveClinicMember === true;
 }
 
 function canAccessScope(context, capability, scope) {
@@ -61,7 +58,7 @@ function scopedWhere(context, capability, scope, baseWhere = {}, options = {}) {
   if (!canUseScope(context, requested)) return null;
 
   const where = { ...baseWhere, scope: requested };
-  const ownerRoles = [...OWNER_ROLES, 'financial', 'superadmin'];
+  const ownerRoles = [...OWNER_ROLES, 'financial', ...SECRETARY_ROLES];
 
   if (requested === 'private') {
     if (ownerRoles.includes(normalizeRole(context.role))) {
@@ -79,7 +76,7 @@ function scopedWhere(context, capability, scope, baseWhere = {}, options = {}) {
   }
 
   const role = normalizeRole(context.role);
-  if (['admin', 'superadmin', 'financial', 'supervisor'].includes(role) && options.supervisorScope) {
+  if (options.supervisorScope) {
     const ids = Array.isArray(context.supervisedProfessionalIds) ? context.supervisedProfessionalIds : [];
     if (!ids.includes(options.supervisorScope)) return null;
   }
@@ -126,6 +123,9 @@ function effectivePermissions(context) {
 module.exports = {
   CAPABILITIES,
   CLINIC_ROLES,
+  CLINICIAN_ROLES,
+  OWNER_ROLES,
+  SECRETARY_ROLES,
   assertProfessionalAllowed,
   canAccessScope,
   canAudit,

@@ -11,12 +11,16 @@ import { toast } from "@/hooks/use-toast";
 import { clinicApi } from "@/lib/clinicApi";
 
 const roleLabels: Record<string, string> = {
-  admin: "Admin",
+  admin: "Dono(a)",
   professional: "Psicólogo(a)",
   secretary: "Secretária",
   financial: "Financeiro",
-  supervisor: "Supervisor(a)",
+  secretary_financial: "Secretária + Financeiro",
 };
+
+const CLINICIAN_ROLES = ["admin", "professional"];
+
+const emptyForm = { userId: "", role: "professional", isSupervisor: false, supervisorId: "", permissions: [] as string[] };
 
 export default function Clinica() {
   const qc = useQueryClient();
@@ -24,26 +28,12 @@ export default function Clinica() {
   const { data: members } = useQuery({
     queryKey: ["clinic-members"],
     queryFn: () => clinicApi.listMembers(),
-    enabled: Boolean(
-      status?.membership &&
-      status?.organization &&
-      status.organization.mode !== "individual"
-    ),
+    enabled: Boolean(status?.membership && status?.organization),
   });
-  const [form, setForm] = useState({ userId: "", role: "professional", supervisorId: "", permissions: [] as string[] });
+  const [form, setForm] = useState(emptyForm);
   const { data: teamData } = useQuery<{ data: any[]; total: number }>({
     queryKey: ["team"],
     queryFn: () => apiRequest("/team"),
-  });
-
-  const activate = useMutation({
-    mutationFn: (mode: "clinic" | "hybrid") => clinicApi.activate(mode),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["clinic-status"] });
-      qc.invalidateQueries({ queryKey: ["clinic-members"] });
-      toast({ title: "Modo Clínica atualizado!" });
-    },
-    onError: (err: Error) => toast({ title: "Erro", description: err.message, variant: "destructive" }),
   });
 
   const createMembership = useMutation({
@@ -60,12 +50,14 @@ export default function Clinica() {
     mutationFn: () => clinicApi.saveMember({
       userId: form.userId,
       role: form.role,
-      supervisorId: form.supervisorId || null,
+      isSupervisor: CLINICIAN_ROLES.includes(form.role) && form.isSupervisor,
+      supervisorId: form.role === "professional" ? form.supervisorId || null : null,
       permissions: form.permissions,
     }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["clinic-members"] });
-      setForm({ userId: "", role: "professional", supervisorId: "", permissions: [] });
+      qc.invalidateQueries({ queryKey: ["team"] });
+      setForm(emptyForm);
       toast({ title: "Vínculo salvo!" });
     },
     onError: (err: Error) => toast({ title: "Erro", description: err.message, variant: "destructive" }),
@@ -82,41 +74,35 @@ export default function Clinica() {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-display font-bold">Clínica</h1>
-        <p className="text-sm text-muted-foreground">Operação clínica isolada dos atendimentos particulares</p>
+        <p className="text-sm text-muted-foreground">Equipe, papéis e supervisão da clínica</p>
       </div>
 
       <Card>
         <CardHeader>
-          <CardTitle>Modo de operação</CardTitle>
-          <CardDescription>Ativação explícita; dados particulares permanecem separados</CardDescription>
+          <CardTitle>Quem vê o quê</CardTitle>
+          <CardDescription>Cada pessoa vê apenas os dados desta clínica, conforme o papel</CardDescription>
         </CardHeader>
-        <CardContent className="space-y-3">
-          <div className="flex items-center gap-3">
-            <Badge variant="outline">Atual: {status?.organization?.mode || "individual"}</Badge>
-            <Badge variant={status?.canActivateClinic ? "default" : "secondary"}>
-              Plano: {status?.canActivateClinic ? "habilita clínica" : "sem modo clínica"}
-            </Badge>
-          </div>
-          <div className="flex items-center gap-3">
-            <Button size="sm" variant="outline" onClick={() => activate.mutate("clinic")} disabled={!status || !status.canActivateClinic}>Clínica</Button>
-            <Button size="sm" variant="outline" onClick={() => activate.mutate("hybrid")} disabled={!status || !status.canActivateClinic}>Híbrido</Button>
-            {status?.organization && status.organization.mode !== "individual" && !status?.membership ? (
+        <CardContent className="space-y-1 text-sm text-muted-foreground">
+          <p><strong className="text-foreground">Dono(a):</strong> tudo da clínica, inclusive prontuários.</p>
+          <p><strong className="text-foreground">Secretária:</strong> agenda de todos os psicólogos, cadastro e vínculo de pacientes, cobranças. Não vê prontuários nem dados clínicos.</p>
+          <p><strong className="text-foreground">Financeiro:</strong> cobranças, recebimentos e repasses de todos.</p>
+          <p><strong className="text-foreground">Psicólogo(a):</strong> a própria agenda, os próprios pacientes e prontuários.</p>
+          <p><strong className="text-foreground">Supervisor(a):</strong> psicólogo que também lê (sem editar) pacientes, agenda e prontuários de quem supervisiona.</p>
+          {!status?.membership && status?.organization ? (
+            <div className="pt-3">
               <Button size="sm" onClick={() => createMembership.mutate()} disabled={createMembership.isPending}>
-                Criar meu vínculo clínico
+                Criar meu vínculo com a clínica
               </Button>
-            ) : null}
-            {!status?.canActivateClinic && (
-              <span className="text-xs text-muted-foreground">Plano sem modo clínica</span>
-            )}
-          </div>
+            </div>
+          ) : null}
         </CardContent>
       </Card>
 
-      {status?.organization && status.organization.mode !== "individual" ? (
+      {status?.organization && status?.membership ? (
         <Card>
           <CardHeader>
-            <CardTitle>Vínculos clínicos</CardTitle>
-            <CardDescription>Papel, supervisor e situação por profissional</CardDescription>
+            <CardTitle>Equipe da clínica</CardTitle>
+            <CardDescription>Papel, supervisão e situação de cada pessoa</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="grid gap-3 md:grid-cols-4">
@@ -143,21 +129,34 @@ export default function Clinica() {
                     <SelectItem value="professional">Psicólogo(a)</SelectItem>
                     <SelectItem value="secretary">Secretária</SelectItem>
                     <SelectItem value="financial">Financeiro</SelectItem>
-                    <SelectItem value="supervisor">Supervisor(a)</SelectItem>
+                    <SelectItem value="secretary_financial">Secretária + Financeiro</SelectItem>
+                    <SelectItem value="admin">Dono(a) / sócio(a)</SelectItem>
                   </SelectContent>
                 </Select>
+                {CLINICIAN_ROLES.includes(form.role) && (
+                  <label className="mt-2 flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4"
+                      checked={form.isSupervisor}
+                      onChange={(e) => setForm({ ...form, isSupervisor: e.target.checked })}
+                    />
+                    É supervisor(a)
+                  </label>
+                )}
               </div>
               <div>
-                <Label>Supervisor</Label>
+                <Label>Supervisionado(a) por</Label>
                 <Select
                   value={form.supervisorId || "none"}
                   onValueChange={(value) => setForm({ ...form, supervisorId: value === "none" ? "" : value })}
+                  disabled={form.role !== "professional"}
                 >
                   <SelectTrigger><SelectValue placeholder="Sem supervisor" /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="none">Sem supervisor</SelectItem>
                     {(members || [])
-                      .filter((m) => m.status === "active" && ["supervisor", "admin"].includes(m.role))
+                      .filter((m) => m.status === "active" && m.userId !== form.userId && (m.isSupervisor || m.role === "admin"))
                       .map((m) => (
                         <SelectItem key={m.userId} value={m.userId}>
                           {m.user?.name || m.userId} · {m.user?.email || ""}
@@ -205,11 +204,30 @@ export default function Clinica() {
                     <div className="flex items-center gap-2">
                       <p className="text-sm font-medium">{member.user?.name || member.userId}</p>
                       <Badge variant="outline">{roleLabels[member.role] || member.role}</Badge>
+                      {member.isSupervisor ? <Badge variant="secondary">Supervisor(a)</Badge> : null}
                       <Badge variant={member.status === "active" ? "default" : "secondary"}>{member.status}</Badge>
                     </div>
-                    <p className="text-xs text-muted-foreground">{member.user?.email}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {member.user?.email}
+                      {member.supervisorId
+                        ? ` · supervisionado(a) por ${members?.find((m) => m.userId === member.supervisorId)?.user?.name || "—"}`
+                        : ""}
+                    </p>
                   </div>
                   <div className="flex gap-2">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setForm({
+                        userId: member.userId,
+                        role: member.role,
+                        isSupervisor: Boolean(member.isSupervisor),
+                        supervisorId: member.supervisorId || "",
+                        permissions: member.permissions || [],
+                      })}
+                    >
+                      Editar
+                    </Button>
                     <Button size="sm" variant="ghost" onClick={() => updateStatus.mutate({ id: member.id, memberStatus: member.status === "active" ? "suspended" : "active" })}>
                       {member.status === "active" ? "Suspender" : "Reativar"}
                     </Button>

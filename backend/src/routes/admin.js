@@ -2,11 +2,10 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 
-const { authMiddleware } = require('../middleware/auth');
+const { authMiddleware, JWT_SECRET } = require('../middleware/auth');
 const { superadminGuard } = require('../middleware/adminGuard');
 const { logAudit } = require('../services/auditService');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'change-me-in-production';
 const router = express.Router();
 const prisma = require('../db');
 

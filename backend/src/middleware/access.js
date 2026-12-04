@@ -1,5 +1,5 @@
 const prisma = require('../db');
-const { effectivePermissions, hasPermission, canUseScope } = require('../permissions');
+const { hasPermission, canUseScope, normalizeRole } = require('../permissions');
 
 function deny(res, status, error) {
   return res.status(status).json({ error });
@@ -60,18 +60,28 @@ async function loadAccess(req, res, next) {
           status: true,
           permissions: true,
           supervisorId: true,
+          isSupervisor: true,
         },
       });
     }
 
+    // O vínculo com a clínica é a fonte do papel. Vínculo suspenso ou encerrado
+    // bloqueia o acesso (antes caía no users.role e o usuário seguia entrando).
+    if (clinicMember && clinicMember.status !== 'active' && user.role !== 'superadmin') {
+      return deny(res, 403, 'Seu vínculo com a clínica está suspenso ou encerrado');
+    }
+
     const activeClinicMember = clinicMember?.status === 'active' ? clinicMember : null;
-    const role = activeClinicMember?.role || user.role;
+    const rawRole = activeClinicMember?.role || user.role;
+    const role = normalizeRole(rawRole);
+    const isSupervisor = Boolean(activeClinicMember?.isSupervisor) || rawRole === 'supervisor';
     const context = {
       userId: user.id,
       organizationId: user.organizationId,
       role,
-      accountRole: user.role,
-      mode: user.organization?.mode || 'individual',
+      accountRole: user.role === 'superadmin' ? 'superadmin' : role,
+      isSupervisor,
+      mode: user.organization?.mode || 'clinic',
       plan: planRef || null,
       canActivateClinic: planRef?.hasClinicMode === true,
       hasActiveClinicMember: Boolean(activeClinicMember),
@@ -80,7 +90,7 @@ async function loadAccess(req, res, next) {
       supervisedProfessionalIds: [],
     };
 
-    if (activeClinicMember?.role === 'supervisor' && user.organizationId) {
+    if (isSupervisor && user.organizationId) {
       const supervised = await prisma.clinicMember.findMany({
         where: {
           organizationId: user.organizationId,
@@ -89,7 +99,7 @@ async function loadAccess(req, res, next) {
         },
         select: { userId: true },
       });
-      context.supervisedProfessionalIds = supervised.map((item) => item.userId);
+      context.supervisedProfessionalIds = supervised.map((item) => item.userId).filter((id) => id !== user.id);
     }
 
     req.access = context;
@@ -114,11 +124,14 @@ function requireClinicMember(req, res, next) {
   return next();
 }
 
+/**
+ * O escopo (private/clinic) virou rótulo legado: a visibilidade é decidida por
+ * organização e papel em `src/tenant.js`. Aqui só validamos o valor recebido.
+ */
 function requireScope(...scopes) {
   return (req, res, next) => {
     const requested = req.query?.scope || req.body?.scope || req.params?.scope || scopes[0] || 'private';
     if (!scopes.includes(requested)) return deny(res, 400, 'Escopo inválido');
-    if (!canUseScope(req.access, requested)) return deny(res, 403, 'Escopo não permitido para este usuário');
     req.scope = requested;
     return next();
   };

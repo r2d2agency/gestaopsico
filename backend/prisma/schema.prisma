@@ -232,6 +232,7 @@ model Patient {
   id               String        @id @default(uuid()) @db.Uuid
   professionalId   String        @map("professional_id") @db.Uuid
   professional     User          @relation("professionalPatients", fields: [professionalId], references: [id])
+  organizationId   String?       @map("organization_id") @db.Uuid
   name             String        @db.VarChar(255)
   nickname         String?       @db.VarChar(100)
   cpf              String?       @db.VarChar(14)
@@ -293,6 +294,7 @@ model Patient {
 
   @@unique([cpf, professionalId])
   @@index([scope])
+  @@index([organizationId, professionalId])
   @@map("patients")
 }
 
@@ -335,6 +337,7 @@ model Appointment {
   id             String         @id @default(uuid()) @db.Uuid
   professionalId String         @map("professional_id") @db.Uuid
   professional   User           @relation(fields: [professionalId], references: [id])
+  organizationId String?        @map("organization_id") @db.Uuid
   patientId      String?        @map("patient_id") @db.Uuid
   patient        Patient?       @relation(fields: [patientId], references: [id])
   coupleId       String?        @map("couple_id") @db.Uuid
@@ -362,6 +365,7 @@ model Appointment {
   invoices       Invoice[]
 
   @@index([scope])
+  @@index([organizationId, date])
   @@index([professionalId, scope, date])
   @@map("appointments")
 }
@@ -376,6 +380,7 @@ model Record {
   couple               Couple?      @relation(fields: [coupleId], references: [id])
   professionalId       String       @map("professional_id") @db.Uuid
   professional         User         @relation(fields: [professionalId], references: [id])
+  organizationId       String?      @map("organization_id") @db.Uuid
   type                 String       @db.VarChar(20)
   content              String?
   aiContent            String?      @map("ai_content")
@@ -397,6 +402,7 @@ model Record {
   scope                String       @default("private") @db.VarChar(20)
 
   @@index([scope])
+  @@index([organizationId, professionalId])
   @@index([professionalId, scope, date])
   @@map("records")
 }
@@ -418,6 +424,7 @@ model Payment {
   appointment   Appointment? @relation(fields: [appointmentId], references: [id])
   patientId     String       @map("patient_id") @db.Uuid
   patient       Patient      @relation(fields: [patientId], references: [id])
+  organizationId String?     @map("organization_id") @db.Uuid
   value         Decimal      @db.Decimal(10, 2)
   method        String?      @db.VarChar(20)
   status        String       @default("pending") @db.VarChar(20)
@@ -426,6 +433,7 @@ model Payment {
   createdAt     DateTime     @default(now()) @map("created_at")
 
   @@index([scope])
+  @@index([organizationId, status])
   @@map("payments")
 }
 
@@ -590,6 +598,7 @@ model ClinicMember {
   scope          String       @default("clinic") @db.VarChar(20)
   status         String       @default("active") @db.VarChar(20)
   permissions    String[]     @default([])
+  isSupervisor   Boolean      @default(false) @map("is_supervisor")
   supervisorId   String?      @map("supervisor_id") @db.Uuid
   supervisor     User?        @relation("clinicMemberSupervisor", fields: [supervisorId], references: [id], onDelete: SetNull)
   createdBy      String?      @map("created_by") @db.Uuid

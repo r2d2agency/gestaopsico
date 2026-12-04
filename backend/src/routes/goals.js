@@ -1,11 +1,21 @@
 const express = require('express');
 
 const { authMiddleware } = require('../middleware/auth');
+const { loadAccess } = require('../middleware/access');
+const { loadAccessOrPatient, resolveAllowedPatientId } = require('../services/patientGuard');
 
 const router = express.Router();
 const prisma = require('../db');
 
 router.use(authMiddleware);
+router.use(loadAccessOrPatient(loadAccess));
+
+/** Carrega o item só se o paciente dele for acessível para quem pede. */
+async function loadOwned(req) {
+  const item = await prisma.goal.findUnique({ where: { id: req.params.id }, select: { id: true, patientId: true } });
+  if (!item) return null;
+  return (await resolveAllowedPatientId(req, item.patientId)) ? item : null;
+}
 
 // GET /api/goals?patientId=...
 router.get('/', async (req, res) => {
@@ -13,17 +23,8 @@ router.get('/', async (req, res) => {
     let { patientId } = req.query;
     if (!patientId) return res.status(400).json({ error: 'patientId is required' });
 
-    // Se patientId for 'me', resolve para o patientId do usuário logado
-    if (patientId === 'me') {
-      const user = await prisma.user.findUnique({
-        where: { id: req.userId },
-        select: { patientId: true }
-      });
-      if (!user?.patientId) {
-        return res.status(403).json({ error: 'Este usuário não possui um perfil de paciente associado' });
-      }
-      patientId = user.patientId;
-    }
+    patientId = await resolveAllowedPatientId(req, patientId);
+    if (!patientId) return res.status(404).json({ error: 'Paciente não encontrado' });
 
     const goals = await prisma.goal.findMany({
       where: { patientId },
@@ -41,17 +42,8 @@ router.post('/', async (req, res) => {
   try {
     let { patientId, title, description, status, progress, targetDate } = req.body;
 
-    // Se patientId for 'me', resolve para o patientId do usuário logado
-    if (patientId === 'me') {
-      const user = await prisma.user.findUnique({
-        where: { id: req.userId },
-        select: { patientId: true }
-      });
-      if (!user?.patientId) {
-        return res.status(403).json({ error: 'Este usuário não possui um perfil de paciente associado' });
-      }
-      patientId = user.patientId;
-    }
+    patientId = await resolveAllowedPatientId(req, patientId);
+    if (!patientId) return res.status(404).json({ error: 'Paciente não encontrado' });
 
     const goal = await prisma.goal.create({
       data: {
@@ -73,6 +65,7 @@ router.post('/', async (req, res) => {
 // PUT /api/goals/:id
 router.put('/:id', async (req, res) => {
   try {
+    if (!(await loadOwned(req))) return res.status(404).json({ error: 'Não encontrado' });
     const { title, description, status, progress, targetDate, completedAt } = req.body;
     const updateData = {
       title,
@@ -97,6 +90,7 @@ router.put('/:id', async (req, res) => {
 // DELETE /api/goals/:id
 router.delete('/:id', async (req, res) => {
   try {
+    if (!(await loadOwned(req))) return res.status(404).json({ error: 'Não encontrado' });
     await prisma.goal.delete({
       where: { id: req.params.id }
     });

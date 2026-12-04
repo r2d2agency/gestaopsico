@@ -124,13 +124,15 @@ export default function Configuracoes() {
 
   const [clinicMemberDialogOpen, setClinicMemberDialogOpen] = useState(false);
   const [editingClinicMemberId, setEditingClinicMemberId] = useState<string | null>(null);
-  const [clinicMemberForm, setClinicMemberForm] = useState({ userId: "", role: "professional", supervisorId: "", permissions: [] as string[] });
+  const emptyClinicMemberForm = { userId: "", role: "professional", isSupervisor: false, supervisorId: "", permissions: [] as string[] };
+  const [clinicMemberForm, setClinicMemberForm] = useState(emptyClinicMemberForm);
 
   const openClinicMemberDialog = (member?: any) => {
     setEditingClinicMemberId(member?.id || null);
     setClinicMemberForm({
       userId: member?.userId || "",
       role: member?.role || "professional",
+      isSupervisor: Boolean(member?.isSupervisor),
       supervisorId: member?.supervisorId || "",
       permissions: member?.permissions || [],
     });
@@ -141,7 +143,8 @@ export default function Configuracoes() {
     mutationFn: () => clinicApi.saveMember({
       userId: clinicMemberForm.userId,
       role: clinicMemberForm.role,
-      supervisorId: clinicMemberForm.supervisorId || null,
+      isSupervisor: ["admin", "professional"].includes(clinicMemberForm.role) && clinicMemberForm.isSupervisor,
+      supervisorId: clinicMemberForm.role === "professional" ? clinicMemberForm.supervisorId || null : null,
       permissions: clinicMemberForm.permissions,
     }),
     onSuccess: () => {
@@ -150,7 +153,8 @@ export default function Configuracoes() {
       toast({ title: editingClinicMemberId ? "Vínculo clínico atualizado!" : "Vínculo clínico criado!" });
       setClinicMemberDialogOpen(false);
       setEditingClinicMemberId(null);
-      setClinicMemberForm({ userId: "", role: "professional", supervisorId: "", permissions: [] });
+      setClinicMemberForm(emptyClinicMemberForm);
+      qc.invalidateQueries({ queryKey: ["team"] });
     },
     onError: (err: Error) => toast({ title: "Erro", description: err.message, variant: "destructive" }),
   });
@@ -166,8 +170,8 @@ export default function Configuracoes() {
   });
 
   const clinicRoleLabels: Record<string, string> = {
-    admin: "Admin", professional: "Psicólogo(a)", secretary: "Secretária",
-    financial: "Financeiro", supervisor: "Supervisor(a)",
+    admin: "Dono(a)", professional: "Psicólogo(a)", secretary: "Secretária",
+    financial: "Financeiro", secretary_financial: "Secretária + Financeiro",
   };
 
   const set = (field: keyof OrgSettings, value: string) => setForm(prev => ({ ...prev, [field]: value }));
@@ -188,7 +192,7 @@ export default function Configuracoes() {
 
   // Team management
   const [teamDialogOpen, setTeamDialogOpen] = useState(false);
-  const [teamForm, setTeamForm] = useState({ name: "", email: "", password: "", role: "professional", crp: "", phone: "", specialty: "" });
+  const [teamForm, setTeamForm] = useState({ name: "", email: "", password: "", role: "professional", isSupervisor: false, crp: "", phone: "", specialty: "" });
   const [passwordMember, setPasswordMember] = useState<any>(null);
   const [newMemberPassword, setNewMemberPassword] = useState("");
 
@@ -204,7 +208,7 @@ export default function Configuracoes() {
       qc.invalidateQueries({ queryKey: ["team"] });
       toast({ title: "Membro adicionado à equipe!" });
       setTeamDialogOpen(false);
-      setTeamForm({ name: "", email: "", password: "", role: "professional", crp: "", phone: "", specialty: "" });
+      setTeamForm({ name: "", email: "", password: "", role: "professional", isSupervisor: false, crp: "", phone: "", specialty: "" });
     },
     onError: (err: Error) => toast({ title: "Erro", description: err.message, variant: "destructive" }),
   });
@@ -230,7 +234,7 @@ export default function Configuracoes() {
   });
 
   const roleLabels: Record<string, string> = {
-    admin: "Admin", professional: "Psicólogo(a)", secretary: "Secretária",
+    admin: "Dono(a)", professional: "Psicólogo(a)", secretary: "Secretária",
     financial: "Financeiro", secretary_financial: "Sec.+Fin.", superadmin: "Superadmin",
   };
 
@@ -717,6 +721,7 @@ export default function Configuracoes() {
                         <div className="flex items-center gap-2">
                           <p className="text-sm font-medium text-foreground">{member.user?.name || member.userId}</p>
                           <Badge variant="outline" className="text-xs">{clinicRoleLabels[member.role] || member.role}</Badge>
+                          {member.isSupervisor ? <Badge variant="secondary" className="text-xs">Supervisor(a)</Badge> : null}
                           {member.permissions?.map((permission: string) => (
                             <Badge key={permission} variant="secondary" className="text-xs">{permission}</Badge>
                           ))}
@@ -778,21 +783,34 @@ export default function Configuracoes() {
                         <SelectItem value="professional">Psicólogo(a)</SelectItem>
                         <SelectItem value="secretary">Secretária</SelectItem>
                         <SelectItem value="financial">Financeiro</SelectItem>
-                        <SelectItem value="supervisor">Supervisor(a)</SelectItem>
+                        <SelectItem value="secretary_financial">Secretária + Financeiro</SelectItem>
+                        <SelectItem value="admin">Dono(a) / sócio(a)</SelectItem>
                       </SelectContent>
                     </Select>
+                    {["admin", "professional"].includes(clinicMemberForm.role) && (
+                      <label className="mt-2 flex items-center gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4"
+                          checked={clinicMemberForm.isSupervisor}
+                          onChange={(e) => setClinicMemberForm({ ...clinicMemberForm, isSupervisor: e.target.checked })}
+                        />
+                        É supervisor(a)
+                      </label>
+                    )}
                   </div>
                   <div>
-                    <Label>Supervisor (opcional)</Label>
+                    <Label>Supervisionado(a) por (opcional)</Label>
                     <Select
                       value={clinicMemberForm.supervisorId || "none"}
                       onValueChange={(v) => setClinicMemberForm({ ...clinicMemberForm, supervisorId: v === "none" ? "" : v })}
+                      disabled={clinicMemberForm.role !== "professional"}
                     >
                       <SelectTrigger><SelectValue placeholder="Sem supervisor" /></SelectTrigger>
                       <SelectContent>
                         <SelectItem value="none">Sem supervisor</SelectItem>
                         {(clinicMembers || [])
-                          .filter((m) => m.status === "active" && ["supervisor", "admin"].includes(m.role))
+                          .filter((m) => m.status === "active" && m.userId !== clinicMemberForm.userId && (m.isSupervisor || m.role === "admin"))
                           .map((m) => (
                             <SelectItem key={m.userId} value={m.userId}>
                               {m.user?.name || m.userId} · {m.user?.email || ""}
@@ -875,6 +893,7 @@ export default function Configuracoes() {
                           <div className="flex items-center gap-2">
                             <p className="text-sm font-medium text-foreground">{member.name}</p>
                             <Badge variant="outline" className="text-xs">{roleLabels[member.role] || member.role}</Badge>
+                            {member.isSupervisor ? <Badge variant="secondary" className="text-xs">Supervisor(a)</Badge> : null}
                             <Badge variant={member.status === "active" ? "default" : "secondary"} className="text-xs">
                               {member.status === "active" ? "Ativo" : "Inativo"}
                             </Badge>
@@ -971,6 +990,17 @@ export default function Configuracoes() {
                     </Select>
                   </div>
                 </div>
+                {teamForm.role === "professional" && (
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4"
+                      checked={teamForm.isSupervisor}
+                      onChange={(e) => setTeamForm({ ...teamForm, isSupervisor: e.target.checked })}
+                    />
+                    É supervisor(a): lê pacientes e prontuários de quem supervisiona
+                  </label>
+                )}
                 {teamForm.role === "professional" && (
                   <div className="grid grid-cols-2 gap-4">
                     <div>

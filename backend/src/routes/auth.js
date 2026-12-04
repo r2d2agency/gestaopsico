@@ -2,6 +2,7 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const { PrismaClient, Prisma } = require('@prisma/client');
 const { authMiddleware, generateToken } = require('../middleware/auth');
+const { effectivePermissions, normalizeRole } = require('../permissions');
 
 const router = express.Router();
 const prisma = require('../db');
@@ -37,23 +38,28 @@ router.post('/register', async (req, res) => {
 
     const passwordHash = await bcrypt.hash(password, 10);
 
-    // If planId provided, create organization with trial
-    let organizationId = null;
-    if (planId) {
-      const plan = await prisma.plan.findUnique({ where: { id: planId } });
-      if (plan) {
-        const slug = email.split('@')[0].replace(/[^a-z0-9]/g, '') + '-' + Date.now().toString(36);
-        const trialEndsAt = new Date();
-        trialEndsAt.setDate(trialEndsAt.getDate() + (plan.trialDays || 7));
+    // Auto-promote first user to superadmin
+    const userCount = await prisma.user.count();
+    const isFirstUser = userCount === 0;
 
-        const org = await prisma.organization.create({
+    // Todo cadastro cria a própria clínica (o psicólogo autônomo é uma clínica de 1)
+    // e quem se cadastra é o dono dela.
+    const plan = planId ? await prisma.plan.findUnique({ where: { id: planId } }) : null;
+    const user = await prisma.$transaction(async (tx) => {
+      let organizationId = null;
+      if (!isFirstUser) {
+        const slug = email.split('@')[0].replace(/[^a-z0-9]/g, '') + '-' + Date.now().toString(36);
+        const trialEndsAt = plan ? new Date() : null;
+        if (trialEndsAt) trialEndsAt.setDate(trialEndsAt.getDate() + (plan.trialDays || 7));
+        const org = await tx.organization.create({
           data: {
             name: `Consultório ${name.split(' ')[0]}`,
             slug,
             type: 'individual',
-            plan: plan.slug,
-            planId: plan.id,
-            maxUsers: plan.maxUsers,
+            mode: 'clinic',
+            plan: plan?.slug || 'basic',
+            planId: plan?.id || null,
+            maxUsers: plan?.maxUsers || 1,
             status: 'active',
             trialEndsAt,
             email
@@ -61,23 +67,25 @@ router.post('/register', async (req, res) => {
         });
         organizationId = org.id;
       }
-    }
 
-    // Auto-promote first user to superadmin
-    const userCount = await prisma.user.count();
-    const isFirstUser = userCount === 0;
-
-    const user = await prisma.user.create({
-      data: {
-        name,
-        email,
-        passwordHash,
-        role: isFirstUser ? 'superadmin' : 'professional',
-        status: 'active',
-        organizationId,
-        createdAt: new Date()
-      },
-      select: { id: true, name: true, email: true, role: true }
+      const created = await tx.user.create({
+        data: {
+          name,
+          email,
+          passwordHash,
+          role: isFirstUser ? 'superadmin' : 'admin',
+          status: 'active',
+          organizationId,
+          createdAt: new Date()
+        },
+        select: { id: true, name: true, email: true, role: true }
+      });
+      if (organizationId) {
+        await tx.clinicMember.create({
+          data: { organizationId, userId: created.id, role: 'admin', status: 'active', createdBy: created.id },
+        });
+      }
+      return created;
     });
 
     const token = generateToken(user.id);
@@ -103,6 +111,7 @@ router.post('/login', async (req, res) => {
 
     const valid = await bcrypt.compare(password, user.passwordHash);
     if (!valid) return res.status(401).json({ error: 'Credenciais inválidas' });
+    if (user.status !== 'active') return res.status(403).json({ error: 'Conta desativada' });
 
     const token = generateToken(user.id);
     res.json({
@@ -119,10 +128,22 @@ router.get('/me', authMiddleware, async (req, res) => {
   try {
     const user = await prisma.user.findUnique({
       where: { id: req.userId },
-      select: { id: true, name: true, email: true, role: true, crp: true, phone: true, specialty: true }
+      select: {
+        id: true, name: true, email: true, role: true, crp: true, phone: true, specialty: true, organizationId: true,
+        clinicMemberships: { select: { organizationId: true, role: true, status: true, isSupervisor: true } },
+      }
     });
     if (!user) return res.status(404).json({ error: 'Usuário não encontrado' });
-    res.json(user);
+    const { clinicMemberships, ...profile } = user;
+    const member = clinicMemberships.find((m) => m.organizationId === user.organizationId && m.status === 'active');
+    const role = normalizeRole(member?.role || user.role);
+    const context = { userId: user.id, organizationId: user.organizationId, role, permissions: [] };
+    res.json({
+      ...profile,
+      role: user.role === 'superadmin' ? 'superadmin' : role,
+      is_supervisor: Boolean(member?.isSupervisor),
+      permissions: effectivePermissions(context),
+    });
   } catch (err) {
     res.status(500).json({ error: 'Erro ao buscar usuário' });
   }

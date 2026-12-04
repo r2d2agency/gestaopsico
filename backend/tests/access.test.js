@@ -25,13 +25,13 @@ function fakeDb(overrides = {}) {
       findFirst: async () => ({ id: 'member-2' }),
     },
     patient: {
-      findFirst: async () => ({ id: 'patient-1', professionalId: 'pro-2', scope: 'clinic' }),
+      findFirst: async () => ({ id: 'patient-1', professionalId: 'pro-2', scope: 'clinic', organizationId: 'org-1' }),
     },
     appointment: {
-      findFirst: async () => ({ id: 'apt-1', professionalId: 'pro-2', scope: 'clinic', patientId: 'patient-1' }),
+      findFirst: async () => ({ id: 'apt-1', professionalId: 'pro-2', scope: 'clinic', patientId: 'patient-1', organizationId: 'org-1' }),
     },
     record: {
-      findFirst: async () => ({ id: 'record-1', professionalId: 'pro-2', scope: 'clinic', patientId: 'patient-1' }),
+      findFirst: async () => ({ id: 'record-1', professionalId: 'pro-2', scope: 'clinic', patientId: 'patient-1', organizationId: 'org-1' }),
     },
     organization: {
       findUnique: async () => ({ id: 'org-1' }),
@@ -71,15 +71,17 @@ test('secretaria não acessa prontuário clínico', async () => {
 test('supervisor só acessa prontuário de profissionais supervisionados', async () => {
   const service = createAccessService(fakeDb());
   const supervisor = context({
-    role: 'supervisor',
-    accountRole: 'supervisor',
+    role: 'professional',
+    accountRole: 'professional',
+    isSupervisor: true,
     supervisedProfessionalIds: ['pro-3'],
   });
   assert.equal(await service.canAccessRecord(supervisor, 'record-1'), null);
 
   const allowed = context({
-    role: 'supervisor',
-    accountRole: 'supervisor',
+    role: 'professional',
+    accountRole: 'professional',
+    isSupervisor: true,
     supervisedProfessionalIds: ['pro-2'],
   });
   assert.equal((await service.canAccessRecord(allowed, 'record-1')).id, 'record-1');
@@ -87,7 +89,7 @@ test('supervisor só acessa prontuário de profissionais supervisionados', async
 
 test('prontuário particular de outro profissional é negado', async () => {
   const service = createAccessService(fakeDb({
-    record: { findFirst: async () => ({ id: 'record-1', professionalId: 'pro-2', scope: 'private' }) },
+    record: { findFirst: async () => ({ id: 'record-1', professionalId: 'pro-2', scope: 'private', organizationId: 'org-1' }) },
   }));
   assert.equal(await service.canAccessRecord(context(), 'record-1'), null);
 });
@@ -99,8 +101,50 @@ test('paciente clínico sem vínculo e sem permissão é negado', async () => {
   assert.equal(await service.canAccessPatient(context(), 'patient-1'), null);
 });
 
-test('usuário sem vínculo clínico não usa escopo clínico', async () => {
+test('psicólogo não acessa consulta de outro psicólogo', async () => {
   const service = createAccessService(fakeDb());
-  const result = await service.canAccessAppointment(context({ hasActiveClinicMember: false }), 'apt-1');
+  const result = await service.canAccessAppointment(context(), 'apt-1');
   assert.equal(result, null);
+});
+
+test('secretária acessa consulta de qualquer psicólogo da clínica', async () => {
+  const service = createAccessService(fakeDb());
+  const result = await service.canAccessAppointment(context({ role: 'secretary', accountRole: 'secretary' }), 'apt-1', 'agenda:manage');
+  assert.equal(result.id, 'apt-1');
+});
+
+test('secretária de outra clínica não acessa paciente nem consulta', async () => {
+  const service = createAccessService(fakeDb());
+  const outsider = context({ role: 'secretary', accountRole: 'secretary', organizationId: 'org-2' });
+  assert.equal(await service.canAccessPatient(outsider, 'patient-1'), null);
+  assert.equal(await service.canAccessAppointment(outsider, 'apt-1'), null);
+});
+
+test('dono de outra clínica não acessa paciente particular pelo ID', async () => {
+  const service = createAccessService(fakeDb({
+    patient: { findFirst: async () => ({ id: 'patient-1', professionalId: 'pro-2', scope: 'private', organizationId: 'org-1' }) },
+  }));
+  const owner = context({ role: 'admin', accountRole: 'admin', organizationId: 'org-2' });
+  assert.equal(await service.canAccessPatient(owner, 'patient-1'), null);
+});
+
+test('supervisor lê, mas não edita, prontuário do supervisionado', async () => {
+  const service = createAccessService(fakeDb());
+  const supervisor = context({ isSupervisor: true, supervisedProfessionalIds: ['pro-2'] });
+  assert.equal((await service.canAccessRecord(supervisor, 'record-1', 'record:read')).id, 'record-1');
+  assert.equal(await service.canAccessRecord(supervisor, 'record-1', 'record:write'), null);
+});
+
+test('paciente compartilhado por vínculo é acessível ao psicólogo vinculado', async () => {
+  const service = createAccessService(fakeDb({
+    patientClinicLink: { findFirst: async () => ({ id: 'link-1' }) },
+  }));
+  assert.equal((await service.canAccessPatient(context(), 'patient-1')).id, 'patient-1');
+});
+
+test('secretária só indica psicólogo com vínculo de psicólogo ativo', async () => {
+  const service = createAccessService(fakeDb());
+  const secretary = context({ role: 'secretary', accountRole: 'secretary' });
+  assert.equal(await service.resolveProfessionalId(secretary, 'pro-2', 'agenda:manage'), 'pro-2');
+  assert.equal(await service.resolveProfessionalId(secretary, null, 'agenda:manage'), null);
 });
