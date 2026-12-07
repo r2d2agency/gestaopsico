@@ -148,3 +148,30 @@ test('secretária só indica psicólogo com vínculo de psicólogo ativo', async
   assert.equal(await service.resolveProfessionalId(secretary, 'pro-2', 'agenda:manage'), 'pro-2');
   assert.equal(await service.resolveProfessionalId(secretary, null, 'agenda:manage'), null);
 });
+
+test('setMembership: agendas liberadas só para psicólogos e só colegas ativos', async () => {
+  const { setMembership, MembershipError } = require('../src/services/membershipService');
+  const saved = [];
+  const fakePrisma = {
+    clinicMember: {
+      findMany: async ({ where }) => where.userId.in.filter((id) => id === 'pro-2').map((userId) => ({ userId })),
+      findFirst: async () => null,
+      upsert: async ({ create, update }) => { saved.push(update); return { id: 'm1', ...create, ...update }; },
+      updateMany: async () => ({ count: 0 }),
+    },
+    user: { update: async () => ({}) },
+  };
+  const base = { organizationId: 'org-1', userId: 'pro-1', role: 'professional' };
+
+  const ok = await setMembership({ ...base, visibleAgendaIds: ['pro-2', 'pro-2', 'pro-1'] }, fakePrisma);
+  assert.deepEqual(ok.visibleAgendaIds, ['pro-2']);
+
+  await assert.rejects(setMembership({ ...base, visibleAgendaIds: ['pro-9'] }, fakePrisma), MembershipError);
+
+  const kept = await setMembership(base, fakePrisma);
+  assert.equal('visibleAgendaIds' in saved[saved.length - 1], false);
+  assert.equal(kept.visibleAgendaIds, undefined);
+
+  const secretary = await setMembership({ ...base, role: 'secretary', visibleAgendaIds: ['pro-2'] }, fakePrisma);
+  assert.deepEqual(secretary.visibleAgendaIds, []);
+});

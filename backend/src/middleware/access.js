@@ -1,5 +1,5 @@
 const prisma = require('../db');
-const { hasPermission, canUseScope, normalizeRole } = require('../permissions');
+const { hasPermission, canUseScope, normalizeRole, CLINICIAN_ROLES } = require('../permissions');
 
 function deny(res, status, error) {
   return res.status(status).json({ error });
@@ -61,6 +61,7 @@ async function loadAccess(req, res, next) {
           permissions: true,
           supervisorId: true,
           isSupervisor: true,
+          visibleAgendaIds: true,
         },
       });
     }
@@ -88,7 +89,23 @@ async function loadAccess(req, res, next) {
       permissions: activeClinicMember?.permissions || [],
       supervisorId: activeClinicMember?.supervisorId || null,
       supervisedProfessionalIds: [],
+      visibleAgendaIds: [],
     };
+
+    // Agendas liberadas: só valem para colegas psicólogos ainda ativos na clínica.
+    const requestedAgendas = (activeClinicMember?.visibleAgendaIds || []).filter((id) => id && id !== user.id);
+    if (requestedAgendas.length && user.organizationId) {
+      const visible = await prisma.clinicMember.findMany({
+        where: {
+          organizationId: user.organizationId,
+          userId: { in: requestedAgendas },
+          status: 'active',
+          role: { in: CLINICIAN_ROLES },
+        },
+        select: { userId: true },
+      });
+      context.visibleAgendaIds = visible.map((item) => item.userId);
+    }
 
     if (isSupervisor && user.organizationId) {
       const supervised = await prisma.clinicMember.findMany({

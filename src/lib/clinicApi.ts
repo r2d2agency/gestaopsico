@@ -15,6 +15,9 @@ export interface ClinicStatus {
     supervisorId: string | null;
     isSupervisor?: boolean;
     supervisedProfessionalIds?: string[];
+    visibleAgendaIds?: string[];
+    /** Outras agendas que o usuário pode ver: supervisionados + agendas liberadas. */
+    agendaProfessionalIds?: string[];
   } | null;
 }
 
@@ -28,6 +31,7 @@ export interface ClinicMember {
   permissions: string[];
   supervisorId: string | null;
   isSupervisor?: boolean;
+  visibleAgendaIds?: string[];
   user?: { id: string; name: string; email: string; crp?: string | null; phone?: string | null; specialty?: string | null; status?: string };
 }
 
@@ -36,7 +40,14 @@ export const clinicApi = {
   activate: (mode: "clinic" | "hybrid") => apiRequest("/clinic/activate", { method: "POST", body: { mode } }),
   createMyMembership: () => apiRequest<ClinicMember>("/clinic/my-membership", { method: "POST" }),
   listMembers: () => apiRequest<ClinicMember[]>("/clinic/members"),
-  saveMember: (data: { userId: string; role: string; isSupervisor?: boolean; supervisorId?: string | null; permissions?: string[] }) =>
+  saveMember: (data: {
+    userId: string;
+    role: string;
+    isSupervisor?: boolean;
+    supervisorId?: string | null;
+    permissions?: string[];
+    visibleAgendaIds?: string[];
+  }) =>
     apiRequest<ClinicMember>("/clinic/members", { method: "POST", body: data }),
   updateMemberStatus: (id: string, status: "active" | "suspended" | "ended") =>
     apiRequest<ClinicMember>(`/clinic/members/${id}/status`, { method: "PATCH", body: { status } }),

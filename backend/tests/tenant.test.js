@@ -94,3 +94,32 @@ test('supervisor é marcação de psicólogo, não papel', () => {
   assert.throws(() => normalizeMemberInput({ role: 'secretary', isSupervisor: true }));
   assert.throws(() => normalizeMemberInput({ role: 'hacker' }));
 });
+
+test('agenda liberada: psicólogo lê só a agenda dos colegas escolhidos', () => {
+  const viewer = ctx({ userId: 'pro-1', visibleAgendaIds: ['pro-2'] });
+  assert.deepEqual(tenant.appointmentWhere(viewer, 'pro-2'), { organizationId: 'org-1', professionalId: 'pro-2' });
+  assert.equal(tenant.appointmentWhere(viewer, 'pro-3'), null);
+  assert.deepEqual(tenant.appointmentWhere(viewer, 'all'), {
+    organizationId: 'org-1',
+    professionalId: { in: ['pro-1', 'pro-2'] },
+  });
+  assert.deepEqual(tenant.appointmentWhere(viewer), { organizationId: 'org-1', professionalId: 'pro-1' });
+
+  const colleagueApt = { organizationId: 'org-1', professionalId: 'pro-2' };
+  assert.equal(tenant.canReadAppointment(viewer, colleagueApt), true);
+  assert.equal(tenant.canManageAppointment(viewer, colleagueApt), false);
+  assert.equal(tenant.canReadAppointment(viewer, { organizationId: 'org-2', professionalId: 'pro-2' }), false);
+});
+
+test('agenda liberada não abre pacientes, prontuários nem dados clínicos', () => {
+  const viewer = ctx({ userId: 'pro-1', visibleAgendaIds: ['pro-2'] });
+  assert.equal(tenant.canReadPatient(viewer, { organizationId: 'org-1', professionalId: 'pro-2' }), false);
+  assert.equal(tenant.canReadRecord(viewer, { organizationId: 'org-1', professionalId: 'pro-2' }), false);
+  assert.deepEqual(tenant.recordWhere(viewer).professionalId, { in: ['pro-1'] });
+  const stripped = tenant.stripClinicalPatientFields(viewer, { name: 'Ana', clinicalNotes: 'x' }, { force: true });
+  assert.deepEqual(stripped, { name: 'Ana' });
+});
+
+test('supervisor também escolhe "todas" e vê os supervisionados na agenda', () => {
+  assert.deepEqual(tenant.appointmentWhere(supervisor, 'all').professionalId, { in: ['sup-1', 'pro-2', 'pro-3'] });
+});

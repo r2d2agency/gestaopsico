@@ -34,6 +34,7 @@ import { toast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/AuthContext";
 import PatientSearchSelect from "@/components/PatientSearchSelect";
 import { orgSettingsApi } from "@/lib/portalApi";
+import { clinicApi } from "@/lib/clinicApi";
 import { useNavigate } from "react-router-dom";
 
 type ViewMode = "day" | "week" | "month" | "pipeline";
@@ -151,6 +152,16 @@ export default function Agenda() {
   const isAdmin = role === "admin" || role === "superadmin";
   const canCreateForOthers = isSecretary || isAdmin;
 
+  // Psicólogo com agendas liberadas (ou supervisor) pode ver outras agendas, só para leitura.
+  const { data: clinicStatus } = useQuery({
+    queryKey: ["clinic-status"],
+    queryFn: () => clinicApi.status(),
+    enabled: !canCreateForOthers,
+  });
+  const extraAgendaIds = clinicStatus?.membership?.agendaProfessionalIds || [];
+  const canViewOthers = !canCreateForOthers && extraAgendaIds.length > 0;
+  const canPickProfessional = canCreateForOthers || canViewOthers;
+
   const [selectedDate, setSelectedDate] = useState(new Date());
   const [viewMode, setViewMode] = useState<ViewMode>("week");
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -241,6 +252,8 @@ export default function Agenda() {
 
   const queryParams: Record<string, string> = { ...dateRange };
   if (canCreateForOthers && selectedProfessional && selectedProfessional !== "all") {
+    queryParams.professional_id = selectedProfessional;
+  } else if (canViewOthers && selectedProfessional) {
     queryParams.professional_id = selectedProfessional;
   }
   const { data: appointments = [], isLoading } = useAppointments(queryParams);
@@ -578,19 +591,33 @@ export default function Agenda() {
         </div>
       </div>
 
-      {canCreateForOthers && (
+      {canPickProfessional && (
         <div className="flex items-center gap-3 p-3 bg-muted/50 rounded-lg border border-border">
           <Filter className="w-4 h-4 text-muted-foreground" />
-          <Label className="text-sm font-medium">Profissional:</Label>
+          <Label className="text-sm font-medium">{canViewOthers ? "Agenda:" : "Profissional:"}</Label>
           <Select value={selectedProfessional} onValueChange={setSelectedProfessional}>
-            <SelectTrigger className="w-[250px]"><SelectValue placeholder="Todos" /></SelectTrigger>
+            <SelectTrigger className="w-[250px]">
+              <SelectValue placeholder={canViewOthers ? "Minha agenda" : "Todos"} />
+            </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">Todos</SelectItem>
-              {(Array.isArray(professionals) ? professionals : []).map((p: any) => (
-                <SelectItem key={p.id} value={p.id}><Users className="w-3 h-3 inline mr-1" />{p.name}</SelectItem>
-              ))}
+              {canViewOthers ? (
+                <>
+                  <SelectItem value={user?.id || "mine"}>Minha agenda</SelectItem>
+                  <SelectItem value="all">Todas que posso ver</SelectItem>
+                </>
+              ) : (
+                <SelectItem value="all">Todos</SelectItem>
+              )}
+              {(Array.isArray(professionals) ? professionals : [])
+                .filter((p: any) => !canViewOthers || extraAgendaIds.includes(p.id))
+                .map((p: any) => (
+                  <SelectItem key={p.id} value={p.id}><Users className="w-3 h-3 inline mr-1" />{p.name}</SelectItem>
+                ))}
             </SelectContent>
           </Select>
+          {canViewOthers && (
+            <span className="text-xs text-muted-foreground">Agendas de colegas: só visualização</span>
+          )}
         </div>
       )}
 
@@ -616,7 +643,7 @@ export default function Agenda() {
           aptsByDate={aptsByDate}
           onSelectDate={(d) => { setSelectedDate(d); setViewMode("day"); }}
           professionalsById={professionalsById}
-          showProfessionalColors={canCreateForOthers}
+          showProfessionalColors={canPickProfessional}
         />
       ) : viewMode === "week" ? (
         <WeekView
@@ -628,7 +655,7 @@ export default function Agenda() {
           onSelectApt={openViewDialog}
           businessHours={businessHours}
           professionalIdsInView={professionalIdsInView}
-          showProfessionalColors={canCreateForOthers}
+          showProfessionalColors={canPickProfessional}
           professionals={professionals}
           professionalsById={professionalsById}
         />
@@ -637,7 +664,7 @@ export default function Agenda() {
           selectedDate={selectedDate}
           appointments={pipelineAppointments}
           professionalsById={professionalsById}
-          showProfessionalColors={canCreateForOthers}
+          showProfessionalColors={canPickProfessional}
           pipelineFilter={pipelineFilter}
           onFilterChange={setPipelineFilter}
           customStart={pipelineCustomStart}
@@ -655,7 +682,7 @@ export default function Agenda() {
           onSelectApt={openViewDialog}
           businessHours={businessHours}
           professionalsById={professionalsById}
-          showProfessionalColors={canCreateForOthers}
+          showProfessionalColors={canPickProfessional}
         />
       )}
 

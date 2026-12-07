@@ -220,10 +220,10 @@ router.get('/:id', async (req, res) => {
     if (!fullAppointment) return res.status(404).json({ error: 'Consulta não encontrada' });
     if (!clinical) {
       fullAppointment.notes = undefined;
-      fullAppointment.patient = tenant.stripClinicalPatientFields(req.access, fullAppointment.patient);
+      fullAppointment.patient = tenant.stripClinicalPatientFields(req.access, fullAppointment.patient, { force: true });
       if (fullAppointment.couple) {
-        fullAppointment.couple.patient1 = tenant.stripClinicalPatientFields(req.access, fullAppointment.couple.patient1);
-        fullAppointment.couple.patient2 = tenant.stripClinicalPatientFields(req.access, fullAppointment.couple.patient2);
+        fullAppointment.couple.patient1 = tenant.stripClinicalPatientFields(req.access, fullAppointment.couple.patient1, { force: true });
+        fullAppointment.couple.patient2 = tenant.stripClinicalPatientFields(req.access, fullAppointment.couple.patient2, { force: true });
       }
     }
     res.json(fullAppointment);

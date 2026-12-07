@@ -599,6 +599,8 @@ model ClinicMember {
   status         String       @default("active") @db.VarChar(20)
   permissions    String[]     @default([])
   isSupervisor   Boolean      @default(false) @map("is_supervisor")
+  /// Agendas de outros psicólogos que este membro pode ver (só leitura).
+  visibleAgendaIds String[]   @default([]) @map("visible_agenda_ids")
   supervisorId   String?      @map("supervisor_id") @db.Uuid
   supervisor     User?        @relation("clinicMemberSupervisor", fields: [supervisorId], references: [id], onDelete: SetNull)
   createdBy      String?      @map("created_by") @db.Uuid

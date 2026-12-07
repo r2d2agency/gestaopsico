@@ -13,6 +13,9 @@
  *   - Psicólogo: a própria agenda, os próprios pacientes e prontuários.
  *   - Psicólogo supervisor: além do seu, lê pacientes, agenda e prontuários dos
  *     psicólogos que supervisiona (somente leitura).
+ *   - Agendas liberadas: o dono pode liberar a um psicólogo a agenda de colegas
+ *     escolhidos. Só a agenda, para leitura: sem pacientes, prontuários nem
+ *     dados clínicos.
  *
  * Módulo puro (sem Prisma) para ser testável isoladamente.
  */
@@ -56,6 +59,12 @@ function canSeeClinicalData(ctx) {
 
 function supervisedIds(ctx) {
   return Array.isArray(ctx?.supervisedProfessionalIds) ? ctx.supervisedProfessionalIds : [];
+}
+
+/** Outros psicólogos cuja agenda o usuário lê: supervisionados + agendas liberadas. */
+function extraAgendaIds(ctx) {
+  const visible = Array.isArray(ctx?.visibleAgendaIds) ? ctx.visibleAgendaIds : [];
+  return [...new Set([...supervisedIds(ctx), ...visible])].filter((id) => id && id !== ctx?.userId);
 }
 
 /**
@@ -104,9 +113,16 @@ function appointmentWhere(ctx, professionalId) {
   if (isOrgWide(ctx, 'agenda')) {
     return { organizationId: ctx.organizationId, ...(specific ? { professionalId: specific } : {}) };
   }
-  const allowed = [ctx.userId, ...supervisedIds(ctx)];
-  if (specific && !allowed.includes(specific)) return null;
-  return { ...orgFilter(ctx), professionalId: specific || ctx.userId };
+  const allowed = [ctx.userId, ...extraAgendaIds(ctx)];
+  if (specific) {
+    if (!allowed.includes(specific)) return null;
+    return { ...orgFilter(ctx), professionalId: specific };
+  }
+  // 'all' = todas as agendas que este psicólogo pode ver.
+  if (professionalId === 'all' && allowed.length > 1) {
+    return { ...orgFilter(ctx), professionalId: { in: allowed } };
+  }
+  return { ...orgFilter(ctx), professionalId: ctx.userId };
 }
 
 function recordWhere(ctx) {
@@ -148,7 +164,7 @@ function canManagePatient(ctx, patient, { linked = false } = {}) {
 function canReadAppointment(ctx, appointment) {
   if (!can(ctx, 'agenda:read') || !sameTenant(ctx, appointment)) return false;
   if (isOrgWide(ctx, 'agenda')) return true;
-  return appointment.professionalId === ctx.userId || supervisedIds(ctx).includes(appointment.professionalId);
+  return appointment.professionalId === ctx.userId || extraAgendaIds(ctx).includes(appointment.professionalId);
 }
 
 function canManageAppointment(ctx, appointment) {
@@ -179,9 +195,12 @@ function canManageAccount(ctx, account) {
   return can(ctx, 'finance:manage') && canReadAccount(ctx, account);
 }
 
-/** Remove do paciente os campos clínicos quando o usuário não é psicólogo. */
-function stripClinicalPatientFields(ctx, patient) {
-  if (!patient || canSeeClinicalData(ctx)) return patient;
+/**
+ * Remove do paciente os campos clínicos quando o usuário não é psicólogo.
+ * Com `force`, remove sempre (ex.: psicólogo vendo agenda liberada de colega).
+ */
+function stripClinicalPatientFields(ctx, patient, { force = false } = {}) {
+  if (!patient || (!force && canSeeClinicalData(ctx))) return patient;
   const copy = { ...patient };
   for (const field of CLINICAL_PATIENT_FIELDS) delete copy[field];
   return copy;
@@ -200,6 +219,7 @@ module.exports = {
   canReadRecord,
   canSeeClinicalData,
   canWriteRecord,
+  extraAgendaIds,
   isOrgWide,
   orgFilter,
   patientWhere,

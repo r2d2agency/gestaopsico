@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { AgendaAccessPicker, visibleAgendaNames } from "@/components/AgendaAccessPicker";
 import { motion } from "framer-motion";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -124,7 +125,14 @@ export default function Configuracoes() {
 
   const [clinicMemberDialogOpen, setClinicMemberDialogOpen] = useState(false);
   const [editingClinicMemberId, setEditingClinicMemberId] = useState<string | null>(null);
-  const emptyClinicMemberForm = { userId: "", role: "professional", isSupervisor: false, supervisorId: "", permissions: [] as string[] };
+  const emptyClinicMemberForm = {
+    userId: "",
+    role: "professional",
+    isSupervisor: false,
+    supervisorId: "",
+    permissions: [] as string[],
+    visibleAgendaIds: [] as string[],
+  };
   const [clinicMemberForm, setClinicMemberForm] = useState(emptyClinicMemberForm);
 
   const openClinicMemberDialog = (member?: any) => {
@@ -135,6 +143,7 @@ export default function Configuracoes() {
       isSupervisor: Boolean(member?.isSupervisor),
       supervisorId: member?.supervisorId || "",
       permissions: member?.permissions || [],
+      visibleAgendaIds: member?.visibleAgendaIds || [],
     });
     setClinicMemberDialogOpen(true);
   };
@@ -146,6 +155,7 @@ export default function Configuracoes() {
       isSupervisor: ["admin", "professional"].includes(clinicMemberForm.role) && clinicMemberForm.isSupervisor,
       supervisorId: clinicMemberForm.role === "professional" ? clinicMemberForm.supervisorId || null : null,
       permissions: clinicMemberForm.permissions,
+      visibleAgendaIds: clinicMemberForm.role === "professional" ? clinicMemberForm.visibleAgendaIds : [],
     }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["clinic-members"] });
@@ -727,7 +737,10 @@ export default function Configuracoes() {
                           ))}
                           <Badge variant={member.status === "active" ? "default" : "secondary"} className="text-xs">{member.status}</Badge>
                         </div>
-                        <p className="text-xs text-muted-foreground">{member.user?.email}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {member.user?.email}
+                          {visibleAgendaNames(member, clinicMembers) ? ` · vê a agenda de ${visibleAgendaNames(member, clinicMembers)}` : ""}
+                        </p>
                       </div>
                       <div className="flex gap-2">
                         <Button variant="ghost" size="sm" onClick={() => openClinicMemberDialog(member)}>
@@ -820,6 +833,14 @@ export default function Configuracoes() {
                     </Select>
                   </div>
                 </div>
+                {clinicMemberForm.role === "professional" && (
+                  <AgendaAccessPicker
+                    members={clinicMembers}
+                    userId={clinicMemberForm.userId}
+                    value={clinicMemberForm.visibleAgendaIds}
+                    onChange={(ids) => setClinicMemberForm((prev) => ({ ...prev, visibleAgendaIds: ids }))}
+                  />
+                )}
                 <div className="space-y-2">
                   <Label>Funções adicionais</Label>
                   <p className="text-xs text-muted-foreground">Permite acumular permissões sem perder o papel principal.</p>

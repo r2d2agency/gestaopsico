@@ -29,7 +29,7 @@ router.get('/', async (req, res) => {
           _count: { select: { patients: true, appointments: true } },
           clinicMemberships: {
             where: { organizationId: req.userOrgId },
-            select: { id: true, role: true, status: true, isSupervisor: true, supervisorId: true },
+            select: { id: true, role: true, status: true, isSupervisor: true, supervisorId: true, visibleAgendaIds: true },
           },
         },
         orderBy: { createdAt: 'desc' }
@@ -45,6 +45,7 @@ router.get('/', async (req, res) => {
           memberStatus: member?.status || null,
           isSupervisor: Boolean(member?.isSupervisor),
           supervisorId: member?.supervisorId || null,
+          visibleAgendaIds: member?.visibleAgendaIds || [],
         };
       }),
       total,
@@ -158,10 +159,12 @@ router.patch('/:id/role', async (req, res) => {
       role: req.body?.role || target.role,
       isSupervisor: req.body?.isSupervisor ?? req.body?.is_supervisor,
       supervisorId: req.body?.supervisorId ?? req.body?.supervisor_id ?? null,
+      visibleAgendaIds: req.body?.visibleAgendaIds,
       actorId: req.access.userId,
     });
     await logAudit(req, 'team.role_changed', 'User', target.id, {
       role: member.role, isSupervisor: member.isSupervisor, supervisorId: member.supervisorId,
+      visibleAgendaIds: member.visibleAgendaIds,
     });
     res.json(member);
   } catch (err) {

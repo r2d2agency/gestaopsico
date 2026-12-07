@@ -33,11 +33,35 @@ function normalizeMemberInput({ role, isSupervisor }) {
 }
 
 /**
+ * Valida a lista de agendas liberadas. Só psicólogos recebem a lista (dono e
+ * secretária já veem todas); cada ID precisa ser um psicólogo ativo da clínica.
+ * Retorna undefined quando a lista não foi enviada (mantém a atual).
+ */
+async function resolveVisibleAgendaIds(prisma, { organizationId, userId, role, visibleAgendaIds }) {
+  if (role !== 'professional') return [];
+  if (visibleAgendaIds === undefined) return undefined;
+  if (!Array.isArray(visibleAgendaIds)) throw new MembershipError('Lista de agendas inválida');
+  const ids = [...new Set(visibleAgendaIds.filter((id) => typeof id === 'string' && id && id !== userId))];
+  if (!ids.length) return [];
+  const found = await prisma.clinicMember.findMany({
+    where: { organizationId, userId: { in: ids }, status: 'active', role: { in: CLINICIAN_ROLES } },
+    select: { userId: true },
+  });
+  if (found.length !== ids.length) throw new MembershipError('Agenda inválida: escolha psicólogos ativos desta clínica');
+  return ids;
+}
+
+/**
  * Grava o vínculo do usuário com a clínica e espelha o papel em users.role,
  * para que exista uma única fonte de papel.
  */
-async function setMembership(prisma, { organizationId, userId, role, isSupervisor, supervisorId, permissions, actorId }) {
+async function setMembership(prisma, {
+  organizationId, userId, role, isSupervisor, supervisorId, permissions, visibleAgendaIds, actorId,
+}) {
   const normalized = normalizeMemberInput({ role, isSupervisor });
+  const agendaIds = await resolveVisibleAgendaIds(prisma, {
+    organizationId, userId, role: normalized.role, visibleAgendaIds,
+  });
 
   if (supervisorId) {
     if (supervisorId === userId) throw new MembershipError('O psicólogo não pode supervisionar a si mesmo');
@@ -59,6 +83,7 @@ async function setMembership(prisma, { organizationId, userId, role, isSuperviso
     isSupervisor: normalized.isSupervisor,
     supervisorId: supervisorId || null,
     ...(Array.isArray(permissions) ? { permissions } : {}),
+    ...(agendaIds !== undefined ? { visibleAgendaIds: agendaIds } : {}),
   };
 
   const member = await prisma.clinicMember.upsert({

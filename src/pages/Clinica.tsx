@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { AgendaAccessPicker, visibleAgendaNames } from "@/components/AgendaAccessPicker";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { apiRequest } from "@/lib/api";
@@ -20,7 +21,14 @@ const roleLabels: Record<string, string> = {
 
 const CLINICIAN_ROLES = ["admin", "professional"];
 
-const emptyForm = { userId: "", role: "professional", isSupervisor: false, supervisorId: "", permissions: [] as string[] };
+const emptyForm = {
+  userId: "",
+  role: "professional",
+  isSupervisor: false,
+  supervisorId: "",
+  permissions: [] as string[],
+  visibleAgendaIds: [] as string[],
+};
 
 export default function Clinica() {
   const qc = useQueryClient();
@@ -53,6 +61,7 @@ export default function Clinica() {
       isSupervisor: CLINICIAN_ROLES.includes(form.role) && form.isSupervisor,
       supervisorId: form.role === "professional" ? form.supervisorId || null : null,
       permissions: form.permissions,
+      visibleAgendaIds: form.role === "professional" ? form.visibleAgendaIds : [],
     }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["clinic-members"] });
@@ -169,6 +178,14 @@ export default function Clinica() {
                 <Button onClick={() => saveMember.mutate()} disabled={saveMember.isPending || !form.userId}>Salvar vínculo</Button>
               </div>
             </div>
+            {form.role === "professional" && (
+              <AgendaAccessPicker
+                members={members}
+                userId={form.userId}
+                value={form.visibleAgendaIds}
+                onChange={(ids) => setForm((prev) => ({ ...prev, visibleAgendaIds: ids }))}
+              />
+            )}
             <div className="space-y-2">
               <Label>Funções adicionais</Label>
               <div className="grid gap-2 sm:grid-cols-3">
@@ -212,6 +229,7 @@ export default function Clinica() {
                       {member.supervisorId
                         ? ` · supervisionado(a) por ${members?.find((m) => m.userId === member.supervisorId)?.user?.name || "—"}`
                         : ""}
+                      {visibleAgendaNames(member, members) ? ` · vê a agenda de ${visibleAgendaNames(member, members)}` : ""}
                     </p>
                   </div>
                   <div className="flex gap-2">
@@ -224,6 +242,7 @@ export default function Clinica() {
                         isSupervisor: Boolean(member.isSupervisor),
                         supervisorId: member.supervisorId || "",
                         permissions: member.permissions || [],
+                        visibleAgendaIds: member.visibleAgendaIds || [],
                       })}
                     >
                       Editar

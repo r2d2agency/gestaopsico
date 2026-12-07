@@ -6,6 +6,7 @@ const { MembershipError, setMembership } = require('../services/membershipServic
 
 const router = express.Router();
 const prisma = require('../db');
+const tenant = require('../tenant');
 
 router.use(authMiddleware);
 router.use(loadAccess);
@@ -33,6 +34,8 @@ router.get('/status', async (req, res) => {
         supervisorId: req.access.supervisorId,
         isSupervisor: req.access.isSupervisor === true,
         supervisedProfessionalIds: req.access.supervisedProfessionalIds,
+        visibleAgendaIds: req.access.visibleAgendaIds || [],
+        agendaProfessionalIds: tenant.extraAgendaIds(req.access),
       } : null,
     });
   } catch (err) {
@@ -151,10 +154,12 @@ router.post('/members', requireCapability('team:manage'), async (req, res) => {
       isSupervisor: req.body?.isSupervisor ?? req.body?.is_supervisor,
       supervisorId: supervisorId || null,
       permissions,
+      visibleAgendaIds: req.body?.visibleAgendaIds,
       actorId: req.access.userId,
     });
     await logAudit(req, 'clinic.member_updated', 'ClinicMember', member.id, {
       userId, role: member.role, isSupervisor: member.isSupervisor, supervisorId: member.supervisorId,
+      visibleAgendaIds: member.visibleAgendaIds,
     });
     res.status(201).json(member);
   } catch (err) {
