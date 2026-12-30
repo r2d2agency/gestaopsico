@@ -16,8 +16,22 @@ export default {
       fontFamily: {
         display: ['Outfit', 'sans-serif'],
         body: ['Inter', 'sans-serif'],
+        landing: ['"Schibsted Grotesk"', 'sans-serif'],
       },
       colors: {
+        // Paleta fixa da landing page (não acompanha o tema do app)
+        lp: {
+          ink: "#1D1730",
+          soft: "#5C566E",
+          line: "#DEDBE6",
+          mist: "#F5F4F8",
+          night: "#21183B",
+          violet: { DEFAULT: "#6438C4", dark: "#4F2AA3" },
+          lilac: "#E6DDF9",
+          sage: "#D5E8DC",
+          sun: "#FBE5AE",
+          sky: "#D3E3F6",
+        },
         border: "hsl(var(--border))",
         input: "hsl(var(--input))",
         ring: "hsl(var(--ring))",

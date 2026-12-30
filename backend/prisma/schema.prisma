@@ -80,8 +80,30 @@ model Organization {
   invoices      Invoice[]
   auditEvents   AuditEvent[]
   notifications Notification[]
+  gleegoAccesses GleegoAccess[]
 
   @@map("organizations")
+}
+
+/// Acesso do Whats Gleego à agenda: "user" só visualiza, "agent" consulta horários e agenda.
+model GleegoAccess {
+  id               String       @id @default(uuid()) @db.Uuid
+  organizationId   String       @map("organization_id") @db.Uuid
+  organization     Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name             String       @db.VarChar(100)
+  kind             String       @db.VarChar(10)
+  professionalIds  String[]     @default([]) @map("professional_ids")
+  showPatientNames Boolean      @default(false) @map("show_patient_names")
+  keyHash          String       @unique @map("key_hash") @db.VarChar(64)
+  keyPrefix        String       @map("key_prefix") @db.VarChar(16)
+  lastUsedAt       DateTime?    @map("last_used_at")
+  revokedAt        DateTime?    @map("revoked_at")
+  createdBy        String?      @map("created_by") @db.Uuid
+  createdAt        DateTime     @default(now()) @map("created_at")
+  updatedAt        DateTime     @default(now()) @updatedAt @map("updated_at")
+
+  @@index([organizationId])
+  @@map("gleego_accesses")
 }
 
 model OrganizationSetting {

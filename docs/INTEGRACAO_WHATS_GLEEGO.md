@@ -1,0 +1,50 @@
+# Integração com o Whats Gleego
+
+O Whats Gleego consulta e agenda chamando a API do Psico Gleego. Quem decide o que cada acesso alcança é a clínica, na tela **Whats Gleego** (só o dono da clínica entra nela).
+
+## Tipos de acesso
+
+| Tipo | Para quem | O que faz |
+| --- | --- | --- |
+| Agente (`agente`) | Agente de IA que atende no WhatsApp | Vê horários livres, agenda, remarca e cancela |
+| Usuário (`usuario`) | Pessoa que usa o Whats Gleego | Só visualiza a agenda e os horários livres |
+
+Cada acesso tem a própria chave e a própria lista de agendas. A chave aparece uma única vez e é guardada só como hash. Mudar a lista vale na chamada seguinte.
+
+## Chamadas
+
+Endereço: `https://<domínio>/api/integracoes/gleego/v1`. Toda chamada leva o cabeçalho `X-API-Key` e deve sair do servidor do Whats Gleego, nunca do navegador.
+
+| Chamada | Tipo | Entrada |
+| --- | --- | --- |
+| `GET /conexao` | ambos | |
+| `GET /horarios` | ambos | `agenda_id`, `data`, `dias` (1 a 14) |
+| `GET /agenda` | usuário | `inicio`, `fim` (até 62 dias), `agenda_id` opcional |
+| `GET /consultas` | agente | `telefone` |
+| `POST /consultas` | agente | `agenda_id`, `data`, `hora`, `telefone`, `nome`, `modalidade` (`presencial` ou `online`), `paciente_id` |
+| `POST /consultas/:id/remarcar` | agente | `telefone`, `data`, `hora` |
+| `POST /consultas/:id/cancelar` | agente | `telefone` |
+
+Datas em `AAAA-MM-DD`, horas em `HH:MM`, no fuso informado por `/conexao`.
+
+**O `telefone` deve ser o número de quem está na conversa, preenchido pelo sistema.** Se o modelo de IA puder escolher esse valor, um paciente consegue ver ou cancelar a consulta de outro.
+
+## Erros
+
+`{ "error": "mensagem", "codigo": "CODIGO" }`
+
+| Código | HTTP | O que fazer |
+| --- | --- | --- |
+| `CHAVE_INVALIDA` | 401 | Pedir uma chave nova à clínica |
+| `AGENDA_NAO_LIBERADA`, `SEM_PERMISSAO` | 403 | O acesso não alcança isso |
+| `HORARIO_INDISPONIVEL` | 409 | Oferecer os `horarios` da resposta |
+| `VARIOS_PACIENTES` | 409 | Perguntar para quem é e repetir com `paciente_id` |
+| `NOME_OBRIGATORIO` | 400 | Pedir o nome; o paciente será cadastrado |
+| `CONSULTA_NAO_ENCONTRADA` | 404 | Consulta inexistente, passada ou de outro telefone |
+
+## Regras
+
+- Horários livres seguem o expediente, os dias e a duração das configurações da clínica. Consultas e bloqueios ocupam o horário inteiro.
+- Se a clínica exige aprovação, a consulta entra como `pending_approval` e a resposta traz `aguarda_aprovacao: true`.
+- Prontuário, notas, valores e dados clínicos nunca são enviados.
+- Cada agendamento, remarcação e cancelamento vai para a auditoria e avisa o profissional.

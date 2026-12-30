@@ -68,39 +68,4 @@ router.put('/:key', async (req, res) => {
   }
 });
 
-// POST /api/settings/wapi/create-instance
-router.post('/wapi/create-instance', async (req, res) => {
-  try {
-    const tokenSetting = await prisma.systemSetting.findUnique({ where: { key: 'wapi_token' } });
-    if (!tokenSetting?.value) {
-      return res.status(400).json({ error: 'Token W-API não configurado. Configure em Configurações.' });
-    }
-
-    const { instanceName, callMessage } = req.body;
-    if (!instanceName) return res.status(400).json({ error: 'Nome da instância é obrigatório' });
-
-    const response = await fetch('https://api.w-api.app/v1/integrator/create-instance', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${tokenSetting.value}`
-      },
-      body: JSON.stringify({
-        instanceName,
-        rejectCalls: false,
-        callMessage: callMessage || 'Não estamos disponíveis no momento.'
-      })
-    });
-
-    const data = await response.json();
-    if (!response.ok) {
-      return res.status(response.status).json({ error: 'Erro na W-API', details: data });
-    }
-
-    res.json(data);
-  } catch (err) {
-    res.status(500).json({ error: 'Erro ao criar instância', details: err.message });
-  }
-});
-
 module.exports = router;

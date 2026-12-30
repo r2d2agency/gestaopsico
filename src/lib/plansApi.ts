@@ -32,6 +32,4 @@ export const plansApi = {
 export const settingsApi = {
   getAll: () => apiRequest<Record<string, string>>("/settings"),
   set: (key: string, value: string) => apiRequest(`/settings/${key}`, { method: "PUT", body: { value } }),
-  createWapiInstance: (instanceName: string, callMessage?: string) =>
-    apiRequest("/settings/wapi/create-instance", { method: "POST", body: { instanceName, callMessage } }),
 };

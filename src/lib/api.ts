@@ -224,14 +224,6 @@ export const importApi = {
     apiRequest<{ imported: number; total: number; balance: number | null; message: string }>("/import/ofx", { method: "POST", body: data }),
 };
 
-// WhatsApp
-export const whatsappApi = {
-  getGroups: () => apiRequest<any[]>("/whatsapp/groups"),
-  getChannels: () => apiRequest<any[]>("/whatsapp/channels"),
-  addGroupParticipants: (groupId: string, participants: string[]) =>
-    apiRequest<any>(`/whatsapp/groups/${groupId}/participants`, { method: "POST", body: { participants } }),
-};
-
 // Events
 export const eventsApi = {
   list: () => apiRequest<any[]>("/events"),

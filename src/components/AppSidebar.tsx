@@ -2,8 +2,8 @@ import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   LayoutDashboard, Users, Calendar, DollarSign, FileText, Heart, Video,
-  BarChart3, Settings, LogOut, Sparkles, Bot, Bell, ClipboardList, Shield,
-  HelpCircle, MessageSquare, Building2, X, ChevronDown, Megaphone, FileUp,
+  BarChart3, Settings, LogOut, Sparkles, Bot, ClipboardList, Shield,
+  HelpCircle, MessageSquare, Building2, X, ChevronDown, FileUp,
   MessagesSquare, Upload, Library, Wallet, ScrollText,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
@@ -30,16 +30,14 @@ const mainNav: NavItem[] = [
   { icon: ScrollText, label: "Auditoria", path: "/auditoria", roles: ["admin", "superadmin"] },
   { icon: ClipboardList, label: "Testes", path: "/testes", roles: ["admin", "professional", "psychologist", "superadmin"] },
   { icon: Sparkles, label: "Assistente IA", path: "/assistente-ia", roles: ["admin", "professional", "psychologist", "superadmin"] },
-  { icon: Bot, label: "Secretária IA", path: "/secretaria-ia", roles: ["admin", "professional", "psychologist", "superadmin"] },
+  { icon: Bot, label: "Whats Gleego", path: "/whats-gleego", roles: ["admin", "superadmin"] },
   { icon: BarChart3, label: "Relatórios", path: "/relatorios", roles: ["admin", "professional", "psychologist", "financial", "secretary_financial", "superadmin"] },
   { icon: HelpCircle, label: "Ajuda", path: "/ajuda" },
   { icon: Upload, label: "Importação de Dados", path: "/importacao", roles: ["admin", "professional", "psychologist", "superadmin"] },
 ];
 
 const commNav: NavItem[] = [
-  { icon: Bell, label: "Notificações WhatsApp", path: "/notificacoes" },
   { icon: MessageSquare, label: "Mensagens no App", path: "/mensagens", roles: ["admin", "professional", "psychologist", "secretary", "secretary_financial", "superadmin"] },
-  { icon: Megaphone, label: "Campanhas", path: "/campanhas", roles: ["admin", "professional", "psychologist", "superadmin"] },
   { icon: FileUp, label: "Envio de Documentos", path: "/documentos", roles: ["admin", "professional", "psychologist", "superadmin"] },
 ];
 

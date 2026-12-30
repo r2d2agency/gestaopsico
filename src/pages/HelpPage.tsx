@@ -10,14 +10,12 @@ import {
   Settings,
   Sparkles,
   Bot,
-  Bell,
   ClipboardList,
   Shield,
   Building2,
   CreditCard,
   Smile,
   Palette,
-  MessageSquare,
   Cpu,
   HelpCircle,
 } from "lucide-react";
@@ -45,15 +43,14 @@ const helpItems: HelpItem[] = [
   { icon: DollarSign, title: "Financeiro", description: "Controle completo: receitas, contas a pagar/receber, fluxo de caixa, baixa de pagamentos. Pacientes podem pagar por sessão ou mensal. Gere cobranças agrupadas e relatórios em PDF.", path: "/financeiro", roles: ["admin", "professional", "psychologist", "financial", "secretary_financial", "superadmin"], area: "app" },
   { icon: ClipboardList, title: "Testes", description: "Crie, edite e envie testes psicológicos aos pacientes. Modelos prontos incluídos. Importe/exporte em JSON. Respostas caem automaticamente no prontuário e dashboard do profissional.", path: "/testes", roles: ["admin", "professional", "psychologist", "superadmin"], area: "app" },
   { icon: Sparkles, title: "Assistente IA", description: "Inteligência artificial para análise de anotações clínicas, sugestões terapêuticas e suporte na elaboração de prontuários. Suporta GPT, Claude e Gemini.", path: "/assistente-ia", roles: ["admin", "professional", "psychologist", "superadmin"], area: "app" },
-  { icon: Bot, title: "Secretária IA", description: "Automação de atendimento por WhatsApp: agendamentos, confirmações, lembretes e respostas automáticas para pacientes. Configuração de agentes personalizados.", path: "/secretaria-ia", roles: ["admin", "professional", "psychologist", "superadmin"], area: "app" },
-  { icon: Bell, title: "Notificações", description: "Central de notificações: lembretes de consultas, cobranças, novos testes disponíveis e alertas do sistema. Entregues via app (push) e WhatsApp.", path: "/notificacoes", roles: ["admin", "professional", "psychologist", "secretary", "financial", "secretary_financial", "superadmin"], area: "app" },
+  { icon: Bot, title: "Whats Gleego", description: "Conecte os agentes e os usuários do Whats Gleego à agenda da clínica e escolha quais agendas cada um alcança.", path: "/whats-gleego", roles: ["admin", "superadmin"], area: "app" },
   { icon: BarChart3, title: "Relatórios", description: "Relatórios detalhados: receita mensal, receita futura, inadimplência, frequência de pacientes e produtividade por profissional. Exporte em PDF.", path: "/relatorios", roles: ["admin", "professional", "psychologist", "financial", "secretary_financial", "superadmin"], area: "app" },
   { icon: Settings, title: "Configurações", description: "Personalize logo, cores e identidade visual do seu consultório/clínica. Configure dados da organização, profissionais e preferências gerais.", path: "/configuracoes", roles: ["admin", "professional", "psychologist", "superadmin"], area: "app" },
 
   // Portal do Paciente
   { icon: Smile, title: "Humor (Paciente)", description: "O paciente registra seu estado emocional ao longo do dia — similar ao que existe em apps como Cogni. Os dados alimentam um dashboard que só o psicólogo vê.", path: "/portal/humor", roles: ["patient"], area: "portal" },
   { icon: ClipboardList, title: "Testes (Paciente)", description: "Testes enviados pelo psicólogo aparecem aqui. O paciente responde e os resultados vão direto para o prontuário e dashboard do profissional.", path: "/portal/testes", roles: ["patient"], area: "portal" },
-  { icon: Calendar, title: "Consultas (Paciente)", description: "Visualize e agende consultas diretamente pelo app. Receba lembretes por push e WhatsApp.", path: "/portal/consultas", roles: ["patient"], area: "portal" },
+  { icon: Calendar, title: "Consultas (Paciente)", description: "Visualize e agende consultas diretamente pelo app. Receba lembretes por push.", path: "/portal/consultas", roles: ["patient"], area: "portal" },
   { icon: CreditCard, title: "Financeiro (Paciente)", description: "Veja suas cobranças, sessões realizadas e status de pagamento. Receba notificações de cobrança no dia e horário configurados pelo profissional.", path: "/portal/financeiro", roles: ["patient"], area: "portal" },
 
   // Admin / Superadmin
@@ -62,10 +59,8 @@ const helpItems: HelpItem[] = [
   { icon: Users, title: "Usuários (Admin)", description: "Cadastre profissionais com CRP, telefone e especialidade. Defina perfis: Admin, Profissional, Secretária, Financeiro, Secretária+Financeiro.", path: "/admin/usuarios", roles: ["superadmin"], area: "admin" },
   { icon: CreditCard, title: "Planos", description: "Gerencie planos de assinatura (Essencial, Profissional, Clínica) com preços, limites e funcionalidades incluídas.", path: "/admin/planos", roles: ["superadmin"], area: "admin" },
   { icon: Palette, title: "Branding", description: "Configure logo, nome do sistema, favicon e cores globais da plataforma.", path: "/admin/branding", roles: ["superadmin"], area: "admin" },
-  { icon: MessageSquare, title: "WhatsApp", description: "Gerencie instâncias de WhatsApp (W-API), configure conexões e monitore status.", path: "/admin/whatsapp", roles: ["superadmin"], area: "admin" },
   { icon: Cpu, title: "Agentes de IA", description: "Crie e configure agentes de IA personalizados para automação e assistência clínica.", path: "/admin/agentes-ia", roles: ["superadmin"], area: "admin" },
   { icon: Cpu, title: "Provedores de IA", description: "Configure chaves de API para OpenAI, Anthropic, Google e outros provedores de IA.", path: "/admin/provedores-ia", roles: ["superadmin"], area: "admin" },
-  { icon: Settings, title: "Configurações (Admin)", description: "Configurações globais do sistema: tokens, integrações e parâmetros gerais.", path: "/admin/configuracoes", roles: ["superadmin"], area: "admin" },
 ];
 
 const roleLabels: Record<string, string> = {

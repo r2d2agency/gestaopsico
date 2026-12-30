@@ -35,6 +35,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import PatientSearchSelect from "@/components/PatientSearchSelect";
 import { orgSettingsApi } from "@/lib/portalApi";
 import { clinicApi } from "@/lib/clinicApi";
+import { TeamDayView } from "@/components/agenda/TeamDayView";
 import { useNavigate } from "react-router-dom";
 
 type ViewMode = "day" | "week" | "month" | "pipeline";
@@ -163,7 +164,7 @@ export default function Agenda() {
   const canPickProfessional = canCreateForOthers || canViewOthers;
 
   const [selectedDate, setSelectedDate] = useState(new Date());
-  const [viewMode, setViewMode] = useState<ViewMode>("week");
+  const [viewMode, setViewMode] = useState<ViewMode>(isSecretary ? "day" : "week");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [blockOpen, setBlockOpen] = useState(false);
   const [form, setForm] = useState<Partial<Consulta> & {
@@ -179,6 +180,15 @@ export default function Agenda() {
       setSelectedProfessional("all");
     }
   }, [canCreateForOthers, selectedProfessional]);
+
+  // Agendar pela visão da equipe escolhe a pessoa só no formulário; ao fechar, volta para todas.
+  const returnToTeam = useRef(false);
+  useEffect(() => {
+    if (!dialogOpen && returnToTeam.current) {
+      returnToTeam.current = false;
+      setSelectedProfessional("all");
+    }
+  }, [dialogOpen]);
 
   useEffect(() => {
     if (patientIdParam) {
@@ -514,6 +524,13 @@ export default function Agenda() {
     return new Map((Array.isArray(professionals) ? professionals : []).map((professional: any) => [professional.id, professional]));
   }, [professionals]);
 
+  // Dia em colunas: uma por profissional que a pessoa pode ver.
+  const teamColumns = (Array.isArray(professionals) ? professionals : []).filter((p: any) =>
+    canViewOthers
+      ? p.id === user?.id || extraAgendaIds.includes(p.id)
+      : ["professional", "psychologist", "admin"].includes(p.role));
+  const showTeamDay = canPickProfessional && selectedProfessional === "all";
+
   const pipelineAppointments = useMemo(() => {
     return appointments
       .filter((apt: any) => apt.type !== "blocked")
@@ -672,6 +689,20 @@ export default function Agenda() {
           onCustomStartChange={setPipelineCustomStart}
           onCustomEndChange={setPipelineCustomEnd}
           onSelectApt={openViewDialog}
+        />
+      ) : showTeamDay ? (
+        <TeamDayView
+          date={selectedDate}
+          appointments={getAptsForDate(selectedDate)}
+          professionals={teamColumns}
+          businessHours={businessHours}
+          getColor={getProfessionalColor}
+          onCreate={canCreateForOthers ? (professionalId, time) => {
+            openScheduleDialog(selectedDate, time);
+            returnToTeam.current = true;
+            setSelectedProfessional(professionalId);
+          } : undefined}
+          onSelect={openViewDialog}
         />
       ) : (
         <DayView

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { Brain, Eye, EyeOff, LogIn, Check, ArrowLeft, ArrowRight, CreditCard } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -17,7 +17,9 @@ export default function Login() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-  const [isRegister, setIsRegister] = useState(false);
+  const [searchParams] = useSearchParams();
+  // Os botões "Testar grátis" da landing page abrem direto o cadastro.
+  const [isRegister, setIsRegister] = useState(searchParams.get("cadastro") === "1");
   const [name, setName] = useState("");
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
   const [step, setStep] = useState<"form" | "plan">("form");

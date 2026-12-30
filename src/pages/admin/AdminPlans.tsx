@@ -2,7 +2,7 @@ import { useState } from "react";
 import { motion } from "framer-motion";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
-  Plus, CreditCard, Check, Edit, Trash2, Users, Brain, MessageSquare, Building2,
+  Plus, CreditCard, Check, Edit, Trash2, Users, Building2,
   ToggleLeft, ToggleRight, Star
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -123,10 +123,6 @@ export default function AdminPlans() {
                   <Label>Preço (R$) *</Label>
                   <Input type="number" step="0.01" value={form.price} onChange={e => set("price", parseFloat(e.target.value) || 0)} />
                 </div>
-                <div>
-                  <Label>Preço com IA (R$)</Label>
-                  <Input type="number" step="0.01" value={form.priceWithAi || ""} onChange={e => set("priceWithAi", parseFloat(e.target.value) || null)} />
-                </div>
               </div>
 
               <div className="bg-muted/50 rounded-lg p-4 space-y-3">
@@ -156,14 +152,6 @@ export default function AdminPlans() {
 
               <div className="bg-muted/50 rounded-lg p-4 space-y-3">
                 <p className="text-sm font-semibold text-foreground">Módulos</p>
-                <div className="flex items-center justify-between">
-                  <Label>Secretária de IA</Label>
-                  <Switch checked={form.hasAiSecretary} onCheckedChange={v => set("hasAiSecretary", v)} />
-                </div>
-                <div className="flex items-center justify-between">
-                  <Label>WhatsApp (W-API)</Label>
-                  <Switch checked={form.hasWhatsapp} onCheckedChange={v => set("hasWhatsapp", v)} />
-                </div>
                 <div className="flex items-center justify-between">
                   <Label>Modo Clínica</Label>
                   <Switch checked={form.hasClinicMode} onCheckedChange={v => set("hasClinicMode", v)} />
@@ -231,11 +219,6 @@ export default function AdminPlans() {
               <div className="mb-4">
                 <span className="text-3xl font-display font-bold text-foreground">R$ {Number(plan.price).toFixed(2)}</span>
                 <span className="text-muted-foreground text-sm">/mês</span>
-                {plan.priceWithAi && (
-                  <p className="text-xs text-muted-foreground mt-1">
-                    Com IA: <span className="font-semibold text-primary">R$ {Number(plan.priceWithAi).toFixed(2)}</span>/mês
-                  </p>
-                )}
               </div>
 
               <div className="grid grid-cols-3 gap-2 mb-4 text-center">
@@ -255,8 +238,6 @@ export default function AdminPlans() {
 
               <div className="flex items-center gap-2 text-xs text-muted-foreground mb-3">
                 <span>Trial: {plan.trialDays} dias</span>
-                {plan.hasAiSecretary && <Badge variant="outline" className="text-[10px]"><Brain className="w-3 h-3 mr-1" />IA</Badge>}
-                {plan.hasWhatsapp && <Badge variant="outline" className="text-[10px]"><MessageSquare className="w-3 h-3 mr-1" />WhatsApp</Badge>}
                 {plan.hasClinicMode && <Badge variant="outline" className="text-[10px]"><Building2 className="w-3 h-3 mr-1" />Clínica</Badge>}
               </div>
 

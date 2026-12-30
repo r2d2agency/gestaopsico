@@ -23,12 +23,8 @@ import AdminUsers from "./pages/admin/AdminUsers";
 import AdminPlans from "./pages/admin/AdminPlans";
 import AdminAiAgents from "./pages/admin/AdminAiAgents";
 import AdminAiProviders from "./pages/admin/AdminAiProviders";
-import AdminSettings from "./pages/admin/AdminSettings";
-import AdminWhatsApp from "./pages/admin/AdminWhatsApp";
 import AdminBranding from "./pages/admin/AdminBranding";
-import SecretarySettings from "./pages/SecretarySettings";
-import Notifications from "./pages/Notifications";
-import Campanhas from "./pages/Campanhas";
+import WhatsGleego from "./pages/WhatsGleego";
 import Documentos from "./pages/Documentos";
 import Configuracoes from "./pages/Configuracoes";
 import TestManager from "./pages/TestManager";
@@ -79,9 +75,7 @@ const App = () => (
               <Route path="/admin/planos" element={<AdminPlans />} />
               <Route path="/admin/agentes-ia" element={<AdminAiAgents />} />
               <Route path="/admin/provedores-ia" element={<AdminAiProviders />} />
-              <Route path="/admin/configuracoes" element={<AdminSettings />} />
               <Route path="/admin/branding" element={<AdminBranding />} />
-              <Route path="/admin/whatsapp" element={<AdminWhatsApp />} />
             </Route>
             {/* Patient Portal - nested under slug */}
             <Route element={<ProtectedRoute requiredRole="patient"><PatientAppLayout /></ProtectedRoute>}>
@@ -101,10 +95,8 @@ const App = () => (
               <Route path="/agenda" element={<Agenda />} />
               <Route path="/financeiro" element={<ProtectedRoute allowedRoles={["admin", "professional", "psychologist", "secretary", "secretary_financial", "financial", "superadmin"]}><FinanceiroCompleto /></ProtectedRoute>} />
               <Route path="/assistente-ia" element={<AiAssistant />} />
-              <Route path="/secretaria-ia" element={<SecretarySettings />} />
-              <Route path="/notificacoes" element={<Notifications />} />
+              <Route path="/whats-gleego" element={<ProtectedRoute allowedRoles={["admin", "superadmin"]}><WhatsGleego /></ProtectedRoute>} />
               <Route path="/mensagens" element={<Mensagens />} />
-              <Route path="/campanhas" element={<Campanhas />} />
               <Route path="/documentos" element={<Documentos />} />
               <Route path="/testes" element={<TestManager />} />
               <Route path="/casais" element={<CasaisPage />} />
