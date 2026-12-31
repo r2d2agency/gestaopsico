@@ -3,6 +3,8 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BellRing, Loader2, Plus, X } from "lucide-react";
 import PatientSearchSelect from "@/components/PatientSearchSelect";
+import { AutomationsTab } from "@/components/mensagens/AutomationsTab";
+import { MessageField } from "@/components/mensagens/MessageField";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -13,9 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/hooks/use-toast";
 import {
   whatsMessagesApi, type WhatsMessage, type WhatsMessagesData, type WhatsMessageStatus,
@@ -29,34 +29,13 @@ const STATUS: Record<WhatsMessageStatus, { label: string; variant: "default" | "
   cancelled: { label: "Cancelada", variant: "outline" },
 };
 const MANUAL_FIELDS = ["primeiro_nome", "nome", "clinica"];
-const REMINDER_FIELDS = [...MANUAL_FIELDS, "profissional", "dia_semana", "data", "hora"];
+const KIND_LABEL = { manual: null, reminder: "Lembrete", confirm: "Confirmação" };
 const EMPTY_FORM = { patientId: "", text: "", date: "", time: "" };
 
-function MessageField({ id, value, fields, onChange }: { id: string; value: string; fields: string[]; onChange: (v: string) => void }) {
-  return (
-    <div className="space-y-2">
-      <Label htmlFor={id}>Mensagem</Label>
-      <Textarea id={id} rows={4} maxLength={1000} value={value} onChange={(e) => onChange(e.target.value)} />
-      <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-        <span>Inserir:</span>
-        {fields.map((field) => (
-          <button
-            key={field} type="button" onClick={() => onChange(`${value}{${field}}`)}
-            className="rounded border border-border px-1.5 py-0.5 hover:bg-muted"
-          >
-            {`{${field}}`}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function ReminderSettings({ data, onSaved }: { data: WhatsMessagesData; onSaved: () => void }) {
+function SenderSettings({ data, onSaved }: { data: WhatsMessagesData; onSaved: () => void }) {
   const [accessId, setAccessId] = useState(data.sender?.id || (data.senders.length === 1 ? data.senders[0].id : ""));
-  const [reminder, setReminder] = useState(data.reminder);
   const save = useMutation({
-    mutationFn: () => whatsMessagesApi.configure({ accessId, reminder }),
+    mutationFn: () => whatsMessagesApi.configure(accessId),
     onSuccess: () => { toast({ title: "Configuração salva" }); onSaved(); },
     onError: (err: Error) => toast({ title: "Erro", description: err.message, variant: "destructive" }),
   });
@@ -64,7 +43,7 @@ function ReminderSettings({ data, onSaved }: { data: WhatsMessagesData; onSaved:
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-lg">Lembrete e envio</CardTitle>
+        <CardTitle className="text-lg">Quem envia</CardTitle>
         <CardDescription>As mensagens saem pelo número do WhatsApp ligado ao agente escolhido.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
@@ -81,30 +60,7 @@ function ReminderSettings({ data, onSaved }: { data: WhatsMessagesData; onSaved:
                 <SelectContent>{data.senders.map((s) => <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}</SelectContent>
               </Select>
             </div>
-            <label className="flex items-center justify-between gap-4 text-sm">
-              <span>
-                <span className="block font-medium">Lembrar o paciente da consulta</span>
-                <span className="text-muted-foreground">Vale para as agendas liberadas a esse agente. Sai entre 8h e 20h.</span>
-              </span>
-              <Switch checked={reminder.enabled} onCheckedChange={(enabled) => setReminder({ ...reminder, enabled })} />
-            </label>
-            {reminder.enabled && (
-              <>
-                <div className="max-w-sm space-y-2">
-                  <Label htmlFor="hours">Quando enviar</Label>
-                  <Select value={String(reminder.hours)} onValueChange={(v) => setReminder({ ...reminder, hours: Number(v) })}>
-                    <SelectTrigger id="hours"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="12">12 horas antes</SelectItem>
-                      <SelectItem value="24">1 dia antes</SelectItem>
-                      <SelectItem value="48">2 dias antes</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <MessageField id="reminder-text" value={reminder.text} fields={REMINDER_FIELDS} onChange={(text) => setReminder({ ...reminder, text })} />
-              </>
-            )}
-            <Button onClick={() => save.mutate()} disabled={save.isPending || !accessId || !reminder.text.trim()}>
+            <Button onClick={() => save.mutate()} disabled={save.isPending || !accessId}>
               {save.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Salvar
             </Button>
           </>
@@ -140,15 +96,15 @@ export default function MensagensWhats() {
   });
   const pending = data.messages.filter((m) => m.status === "scheduled" || m.status === "sending");
   const scheduled = [
-    ...pending.map((m) => ({ id: m.id, patient: m.patient, body: m.body, sendAt: m.sendAt, reminder: m.kind === "reminder", problem: null as string | null, message: m as WhatsMessage | null })),
-    ...data.upcoming.map((r) => ({ id: r.key, patient: r.patient, body: r.body, sendAt: r.sendAt, reminder: true, problem: r.problem, message: null })),
+    ...pending.map((m) => ({ id: m.id, patient: m.patient, body: m.body, sendAt: m.sendAt, label: KIND_LABEL[m.kind], problem: null as string | null, message: m as WhatsMessage | null })),
+    ...data.upcoming.map((r) => ({ id: r.key, patient: r.patient, body: r.body, sendAt: r.sendAt, label: KIND_LABEL[r.kind], problem: r.problem, message: null })),
   ].sort((a, b) => a.sendAt.localeCompare(b.sendAt));
   const history = data.messages.filter((m) => !pending.includes(m));
   const optedOut = new Set(data.optedOut.map((p) => p.id));
 
   const cancel = (item: (typeof scheduled)[number]) => act.mutate({
-    run: () => (item.message ? whatsMessagesApi.cancel(item.id) : whatsMessagesApi.skipReminder(item.id)),
-    done: item.message ? "Mensagem cancelada" : "Este lembrete não será enviado",
+    run: () => (item.message ? whatsMessagesApi.cancel(item.id) : whatsMessagesApi.skipUpcoming(item.id)),
+    done: item.message ? "Mensagem cancelada" : "Esta mensagem não será enviada",
   });
 
   return (
@@ -166,9 +122,10 @@ export default function MensagensWhats() {
       )}
 
       <Tabs defaultValue={data.sender || !data.canConfigure ? "agendadas" : "configurar"}>
-        <TabsList>
+        <TabsList className="h-auto flex-wrap justify-start">
           <TabsTrigger value="agendadas">Agendadas</TabsTrigger>
           <TabsTrigger value="historico">Histórico</TabsTrigger>
+          {data.canConfigure && <TabsTrigger value="automacoes">Automações</TabsTrigger>}
           {data.canConfigure && <TabsTrigger value="configurar">Configurar</TabsTrigger>}
         </TabsList>
 
@@ -176,7 +133,7 @@ export default function MensagensWhats() {
           <Card>
             <CardContent className="pt-6">
               {scheduled.length === 0 ? (
-                <p className="text-sm text-muted-foreground">Nada agendado. Os lembretes dos próximos 7 dias aparecem aqui.</p>
+                <p className="text-sm text-muted-foreground">Nada agendado. As mensagens automáticas dos próximos 7 dias aparecem aqui.</p>
               ) : (
                 <ul className="divide-y divide-border">
                   {scheduled.map((item) => (
@@ -184,7 +141,7 @@ export default function MensagensWhats() {
                       <div className="min-w-0 space-y-0.5">
                         <div className="flex flex-wrap items-center gap-2 font-medium text-foreground">
                           {item.patient.name}
-                          {item.reminder && <Badge variant="outline"><BellRing className="mr-1 h-3 w-3" />Lembrete</Badge>}
+                          {item.label && <Badge variant="outline"><BellRing className="mr-1 h-3 w-3" />{item.label}</Badge>}
                           {item.problem && <Badge variant="destructive">{item.problem}</Badge>}
                         </div>
                         <p className="text-sm text-muted-foreground">{formatWhen(item.sendAt)}</p>
@@ -256,7 +213,15 @@ export default function MensagensWhats() {
         </TabsContent>
 
         {data.canConfigure && (
-          <TabsContent value="configurar" className="mt-4"><ReminderSettings data={data} onSaved={refresh} /></TabsContent>
+          <TabsContent value="automacoes" className="mt-4 space-y-4">
+            {!data.sender && (
+              <p className="rounded-lg border border-border bg-muted p-4 text-sm">Nada sai enquanto você não escolher o agente na aba Configurar.</p>
+            )}
+            <AutomationsTab automations={data.automations} onChanged={refresh} />
+          </TabsContent>
+        )}
+        {data.canConfigure && (
+          <TabsContent value="configurar" className="mt-4"><SenderSettings data={data} onSaved={refresh} /></TabsContent>
         )}
       </Tabs>
 

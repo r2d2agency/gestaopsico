@@ -287,6 +287,21 @@ router.post('/consultas/:id/remarcar', only('agent'), handle(async (req, res) =>
   res.json({ consulta: publicAppointment(appointment, { showNames: true }), aguarda_aprovacao: rules.requireApproval });
 }));
 
+// O paciente confirmou presença
+router.post('/consultas/:id/confirmar', only('agent'), handle(async (req, res) => {
+  const existing = await ownAppointment(req);
+  if (existing.status === 'pending_approval') {
+    throw new GleegoError(409, 'AGUARDA_APROVACAO', 'A clínica ainda precisa aprovar esta consulta');
+  }
+  const appointment = await prisma.appointment.update({
+    where: { id: existing.id }, data: { status: 'confirmed' }, include: { patient: { select: { name: true } } },
+  });
+  if (existing.status !== 'confirmed') {
+    await finish(req, appointment, 'gleego.appointment_confirmed', 'Consulta confirmada pelo Whats Gleego');
+  }
+  res.json({ consulta: publicAppointment(appointment, { showNames: true }) });
+}));
+
 router.post('/consultas/:id/cancelar', only('agent'), handle(async (req, res) => {
   const existing = await ownAppointment(req);
   const appointment = await prisma.appointment.update({
@@ -300,18 +315,17 @@ router.post('/consultas/:id/cancelar', only('agent'), handle(async (req, res) =>
 }));
 
 /** Só o agente escolhido pela clínica envia mensagens. */
-async function senderSettings(req) {
+async function isSender(req) {
   const settings = await prisma.messageSetting.findUnique({ where: { organizationId: req.access.organizationId } });
-  return settings?.accessId === req.gleego.access.id ? settings : null;
+  return settings?.accessId === req.gleego.access.id;
 }
 
 // Entrega ao Whats Gleego as mensagens que já podem sair
 router.post('/mensagens/retirar', only('agent'), handle(async (req, res) => {
-  const settings = await senderSettings(req);
-  if (!settings) return res.json({ mensagens: [] });
+  if (!await isSender(req)) return res.json({ mensagens: [] });
   const { access, agendas, rules } = req.gleego;
   const mensagens = await prisma.$transaction((tx) => claimDue(tx, {
-    settings, organizationId: access.organizationId, professionalIds: agendas.map((a) => a.id),
+    organizationId: access.organizationId, professionalIds: agendas.map((a) => a.id),
     timezone: rules.timezone, clinic: access.organization.settings?.businessName || access.organization.name,
   }), { timeout: 20000 });
   return res.json({ mensagens });
@@ -320,7 +334,7 @@ router.post('/mensagens/retirar', only('agent'), handle(async (req, res) => {
 // Recebe o resultado dos envios
 router.post('/mensagens/resultados', only('agent'), handle(async (req, res) => {
   const results = Array.isArray(req.body?.resultados) ? req.body.resultados.slice(0, 100) : [];
-  if (await senderSettings(req)) {
+  if (await isSender(req)) {
     for (const { id, status, erro } of results) {
       if (!/^[0-9a-f-]{36}$/i.test(String(id)) || !['enviada', 'falhou'].includes(status)) continue;
       const sent = status === 'enviada';

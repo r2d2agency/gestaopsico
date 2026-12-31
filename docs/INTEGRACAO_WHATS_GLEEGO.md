@@ -24,6 +24,7 @@ Endereço: `https://<domínio>/api/integracoes/gleego/v1`. Toda chamada leva o c
 | `POST /consultas` | agente | `agenda_id`, `data`, `hora`, `telefone`, `nome`, `modalidade` (`presencial` ou `online`), `paciente_id` |
 | `POST /consultas/:id/remarcar` | agente | `telefone`, `data`, `hora` |
 | `POST /consultas/:id/cancelar` | agente | `telefone` |
+| `POST /consultas/:id/confirmar` | agente | `telefone` |
 
 | `POST /mensagens/retirar` | agente | |
 | `POST /mensagens/resultados` | agente | `resultados: [{ id, status, erro }]`, com `status` `enviada` ou `falhou` |
@@ -34,12 +35,13 @@ Datas em `AAAA-MM-DD`, horas em `HH:MM`, no fuso informado por `/conexao`.
 
 ## Mensagens agendadas
 
-A clínica agenda mensagens e liga o lembrete de consulta na tela **Mensagens de WhatsApp**, e escolhe um agente para enviar. A cada minuto o Whats Gleego chama `/mensagens/retirar` com a chave desse agente e recebe `{ mensagens: [{ id, tipo, telefone, nome, texto, variaveis }] }`. Outros agentes recebem a lista vazia.
+A clínica agenda mensagens e cria automações antes da consulta (lembrete ou pedido de confirmação) na tela **Mensagens de WhatsApp**, e escolhe um agente para enviar. A cada minuto o Whats Gleego chama `/mensagens/retirar` com a chave desse agente e recebe `{ mensagens: [{ id, tipo, telefone, nome, texto, variaveis }] }`. Outros agentes recebem a lista vazia.
 
-- `tipo` é `lembrete` ou `avulsa`. `variaveis` serve para preencher modelos aprovados da Meta.
+- `tipo` é `lembrete`, `confirmacao` ou `avulsa`. `variaveis` serve para preencher modelos aprovados da Meta.
 - Sem resultado em 10 minutos, a mesma mensagem é oferecida de novo com o mesmo `id`. Quem envia deve guardar o `id` para não repetir.
 - Mensagens com mais de 12 horas de atraso são marcadas como não enviadas.
-- O lembrete é calculado da agenda na hora do envio, então remarcar ou cancelar a consulta já o corrige.
+- As automáticas são calculadas da agenda na hora do envio, então remarcar ou cancelar a consulta já as corrige.
+- O pedido de confirmação não vai para quem já confirmou. Quando o paciente confirma, o agente chama `/consultas/:id/confirmar`.
 
 ## Erros
 
@@ -51,6 +53,7 @@ A clínica agenda mensagens e liga o lembrete de consulta na tela **Mensagens de
 | `AGENDA_NAO_LIBERADA`, `SEM_PERMISSAO` | 403 | O acesso não alcança isso |
 | `HORARIO_INDISPONIVEL` | 409 | Oferecer os `horarios` da resposta |
 | `VARIOS_PACIENTES` | 409 | Perguntar para quem é e repetir com `paciente_id` |
+| `AGUARDA_APROVACAO` | 409 | A clínica precisa aprovar antes de confirmar |
 | `NOME_OBRIGATORIO` | 400 | Pedir o nome; o paciente será cadastrado |
 | `CONSULTA_NAO_ENCONTRADA` | 404 | Consulta inexistente, passada ou de outro telefone |
 

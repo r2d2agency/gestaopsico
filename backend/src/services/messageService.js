@@ -1,19 +1,21 @@
 /**
  * Mensagens agendadas aqui e enviadas pelo Whats Gleego.
  *
- * Lembretes não ficam gravados com antecedência: são calculados da agenda na hora
- * de enviar. Assim, remarcar ou cancelar a consulta já corrige o lembrete.
+ * Automações não ficam gravadas com antecedência: são calculadas da agenda na hora
+ * de enviar. Assim, remarcar ou cancelar a consulta já corrige a mensagem.
  */
 const { GleegoError, clinicNow, dayKey, parseDay, phoneKey, toMinutes } = require('./gleegoService');
 
-const REMINDER_HOURS = [12, 24, 48];
+const AUTOMATION_KINDS = ['reminder', 'confirm'];
+const AUTOMATION_HOURS = [2, 3, 4, 6, 12, 24, 48, 72];
+const MAX_AUTOMATIONS = 10;
 const REMINDER_STATUSES = ['scheduled', 'confirmed', 'pending'];
 const PATIENT_VARS = ['nome', 'primeiro_nome', 'clinica'];
 const REMINDER_VARS = [...PATIENT_VARS, 'data', 'dia_semana', 'hora', 'profissional'];
-const DEFAULT_REMINDER = 'Olá, {primeiro_nome}! Lembrete da sua consulta com {profissional}: {dia_semana}, {data}, às {hora}. Se precisar remarcar, responda esta mensagem.';
 const MAX_TEXT = 1000;
-const FIRST_MINUTE = 8 * 60; // lembretes só saem entre 8h e 20h
+const FIRST_MINUTE = 8 * 60; // automações só saem entre 8h e 20h
 const LAST_MINUTE = 20 * 60;
+const GRACE_MINUTES = 60; // tolerância para o que venceu às 20h
 const HOUR = 3600000;
 const EXPIRES_MS = 12 * HOUR; // atraso máximo aceito para uma mensagem
 const RETRY_MS = 10 * 60000; // sem resposta do Whats Gleego, oferece de novo
@@ -30,12 +32,18 @@ function toInstant(day, time, timezone) {
   return new Date(wall - offsetAt(guess));
 }
 
-/** Momento do lembrete: X horas antes, sem sair de madrugada nem tarde da noite. */
-function reminderSendAt(start, hours, timezone) {
+/**
+ * Momento do envio: X horas antes, entre 8h e 20h. O que cairia antes das 8h sai
+ * às 8h; se isso ficar a menos de 2h da consulta, sai às 20h da véspera.
+ */
+function automationSendAt(start, hours, timezone) {
   const at = new Date(start.getTime() - hours * HOUR);
   const { minutes } = clinicNow(timezone, at);
-  const clamped = Math.min(Math.max(minutes, FIRST_MINUTE), LAST_MINUTE);
-  return new Date(at.getTime() + (clamped - minutes) * 60000);
+  const moveTo = (minute) => new Date(at.getTime() + (minute - minutes) * 60000);
+  if (minutes > LAST_MINUTE) return moveTo(LAST_MINUTE);
+  if (minutes >= FIRST_MINUTE) return at;
+  const morning = moveTo(FIRST_MINUTE);
+  return start - morning >= 2 * HOUR ? morning : moveTo(LAST_MINUTE - 24 * 60);
 }
 
 function render(text, variables) {
@@ -79,7 +87,7 @@ function recipients(appointment) {
   });
 }
 
-const reminderKey = (appointment, patient) => `${appointment.id}:${patient.id}:${dayKey(appointment.date)}:${appointment.time}`;
+const automationKey = (appointment, patient, automation) => `${appointment.id}:${patient.id}:${dayKey(appointment.date)}:${appointment.time}:${automation.id}`;
 
 const PERSON = { id: true, name: true, phone: true, status: true, messagesOptOut: true };
 const REMINDER_SELECT = {
@@ -90,11 +98,13 @@ const REMINDER_SELECT = {
 };
 
 /**
- * Lembretes das consultas que começam até `until`, já com a hora de envio.
- * Ficam de fora os que venceram antes de ligar o recurso ou de marcar a consulta.
+ * Mensagens automáticas das consultas que começam até `until`, com a hora de envio.
+ * Ficam de fora as que venceram antes de ligar a automação ou de marcar a consulta,
+ * e os pedidos de confirmação de quem já confirmou.
  */
-async function plannedReminders(db, { settings, organizationId, professionalIds, timezone, clinic, until, now = new Date() }) {
-  if (!settings?.reminderEnabledAt || !professionalIds.length) return [];
+async function plannedMessages(db, { automations, organizationId, professionalIds, timezone, clinic, until, now = new Date() }) {
+  const active = automations.filter((a) => a.enabledAt);
+  if (!active.length || !professionalIds.length) return [];
   const today = parseDay(clinicNow(timezone, now).day);
   const appointments = await db.appointment.findMany({
     where: {
@@ -107,34 +117,40 @@ async function plannedReminders(db, { settings, organizationId, professionalIds,
   return appointments.flatMap((appointment) => {
     if (!/^\d{1,2}:\d{2}/.test(appointment.time)) return [];
     const start = toInstant(dayKey(appointment.date), appointment.time, timezone);
-    const sendAt = reminderSendAt(start, settings.reminderHours, timezone);
     if (start.getTime() - now.getTime() < HOUR || start > until) return [];
-    if (sendAt < settings.reminderEnabledAt || sendAt < appointment.createdAt) return [];
-    return recipients(appointment).map((patient) => {
-      const variables = reminderVars(patient, appointment, clinic);
-      return {
-        key: reminderKey(appointment, patient), appointment, patient, sendAt, variables,
-        body: render(settings.reminderText, variables),
-      };
+    return active.flatMap((automation) => {
+      const sendAt = automationSendAt(start, automation.hoursBefore, timezone);
+      if (sendAt < automation.enabledAt || sendAt < appointment.createdAt) return [];
+      if (automation.kind === 'confirm' && appointment.status === 'confirmed') return [];
+      return recipients(appointment).map((patient) => {
+        const variables = reminderVars(patient, appointment, clinic);
+        return {
+          key: automationKey(appointment, patient, automation), kind: automation.kind,
+          appointment, patient, sendAt, variables, body: render(automation.text, variables),
+        };
+      });
     });
   });
 }
 
+const KIND_NAMES = { manual: 'avulsa', reminder: 'lembrete', confirm: 'confirmacao' };
+
 /** Retira as mensagens vencidas para envio. Deve rodar dentro de uma transação. */
 async function claimDue(tx, context) {
-  const { settings, organizationId, timezone, now = new Date() } = context;
+  const { organizationId, timezone, now = new Date() } = context;
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`mensagens:${organizationId}`}))`;
 
   const minutes = clinicNow(timezone, now).minutes;
-  if (minutes >= FIRST_MINUTE && minutes <= LAST_MINUTE) {
-    const until = new Date(now.getTime() + (settings.reminderHours + 24) * HOUR);
-    const due = (await plannedReminders(tx, { ...context, until, now }))
+  if (minutes >= FIRST_MINUTE && minutes <= LAST_MINUTE + GRACE_MINUTES) {
+    const automations = await tx.messageAutomation.findMany({ where: { organizationId } });
+    const until = new Date(now.getTime() + (Math.max(...AUTOMATION_HOURS) + 24) * HOUR);
+    const due = (await plannedMessages(tx, { ...context, automations, until, now }))
       .filter((r) => r.sendAt <= now && phoneKey(r.patient.phone) && !r.patient.messagesOptOut);
     if (due.length) {
       await tx.outboundMessage.createMany({
         data: due.map((r) => ({
           organizationId, patientId: r.patient.id, appointmentId: r.appointment.id, reminderKey: r.key,
-          kind: 'reminder', body: r.body, variables: r.variables, sendAt: now,
+          kind: r.kind, body: r.body, variables: r.variables, sendAt: now,
         })),
         skipDuplicates: true,
       });
@@ -165,7 +181,7 @@ async function claimDue(tx, context) {
     if (problem) continue;
     result.push({
       id: message.id,
-      tipo: message.kind === 'reminder' ? 'lembrete' : 'avulsa',
+      tipo: KIND_NAMES[message.kind],
       telefone: patient.phone.replace(/\D/g, ''),
       nome: patient.name,
       texto: message.body,
@@ -176,6 +192,6 @@ async function claimDue(tx, context) {
 }
 
 module.exports = {
-  DEFAULT_REMINDER, PATIENT_VARS, REMINDER_HOURS, REMINDER_VARS,
-  claimDue, patientVars, plannedReminders, reminderSendAt, render, toInstant, validateText,
+  AUTOMATION_HOURS, AUTOMATION_KINDS, MAX_AUTOMATIONS, PATIENT_VARS, REMINDER_VARS,
+  automationSendAt, claimDue, patientVars, plannedMessages, render, toInstant, validateText,
 };

@@ -9,8 +9,8 @@ const { canAccessPatient } = require('../services/accessService');
 const { logAudit } = require('../services/auditService');
 const { GleegoError, bookingRules, parseDay, phoneKey } = require('../services/gleegoService');
 const {
-  DEFAULT_REMINDER, PATIENT_VARS, REMINDER_HOURS, REMINDER_VARS,
-  patientVars, plannedReminders, render, toInstant, validateText,
+  AUTOMATION_HOURS, AUTOMATION_KINDS, MAX_AUTOMATIONS, PATIENT_VARS, REMINDER_VARS,
+  patientVars, plannedMessages, render, toInstant, validateText,
 } = require('../services/messageService');
 
 const router = express.Router();
@@ -56,16 +56,17 @@ async function requirePatient(req, id) {
   return patient;
 }
 
-// GET / - configuração, próximos lembretes e envios
+// GET / - configuração, automações, próximas mensagens e envios
 router.get('/', handle(async (req, res) => {
   const clinic = await loadClinic(req);
-  const { settings, sender, organizationId } = clinic;
+  const { sender, organizationId } = clinic;
   const canConfigure = hasPermission(req.access, 'clinic:manage');
   const patient = tenant.patientWhere(req.access);
   const wide = tenant.isOrgWide(req.access, 'patient');
   const now = new Date();
 
-  const [messages, optedOut, senders, reminders] = await Promise.all([
+  const automations = await prisma.messageAutomation.findMany({ where: { organizationId }, orderBy: { hoursBefore: 'desc' } });
+  const [messages, optedOut, senders, planned] = await Promise.all([
     prisma.outboundMessage.findMany({
       where: { organizationId, patient }, orderBy: { sendAt: 'desc' }, take: 200,
       include: { patient: { select: { id: true, name: true } } },
@@ -75,15 +76,15 @@ router.get('/', handle(async (req, res) => {
       ? prisma.gleegoAccess.findMany({ where: { organizationId, kind: 'agent', revokedAt: null }, select: { id: true, name: true } })
       : [],
     sender
-      ? plannedReminders(prisma, {
-        ...clinic, now, until: new Date(now.getTime() + UPCOMING_DAYS * 86400000),
+      ? plannedMessages(prisma, {
+        ...clinic, automations, now, until: new Date(now.getTime() + UPCOMING_DAYS * 86400000),
         professionalIds: sender.professionalIds.filter((id) => wide || id === req.access.userId),
       })
       : [],
   ]);
-  const handled = reminders.length
+  const handled = planned.length
     ? new Set((await prisma.outboundMessage.findMany({
-      where: { organizationId, reminderKey: { in: reminders.map((r) => r.key) } }, select: { reminderKey: true },
+      where: { organizationId, reminderKey: { in: planned.map((r) => r.key) } }, select: { reminderKey: true },
     })).map((m) => m.reminderKey))
     : new Set();
 
@@ -92,13 +93,12 @@ router.get('/', handle(async (req, res) => {
     canConfigure,
     senders,
     sender: sender && { id: sender.id, name: sender.name, lastUsedAt: sender.lastUsedAt },
-    reminder: {
-      enabled: Boolean(settings?.reminderEnabledAt),
-      hours: settings?.reminderHours || 24,
-      text: settings?.reminderText || DEFAULT_REMINDER,
-    },
-    upcoming: reminders.filter((r) => !handled.has(r.key)).map((r) => ({
+    automations: automations.map((a) => ({
+      id: a.id, kind: a.kind, hoursBefore: a.hoursBefore, text: a.text, enabled: Boolean(a.enabledAt),
+    })),
+    upcoming: planned.filter((r) => !handled.has(r.key)).map((r) => ({
       key: r.key,
+      kind: r.kind,
       patient: { id: r.patient.id, name: r.patient.name },
       sendAt: r.sendAt,
       body: r.body,
@@ -112,26 +112,67 @@ router.get('/', handle(async (req, res) => {
   });
 }));
 
-// PUT /configuracao - agente que envia e lembrete automático (só o dono)
+// PUT /configuracao - agente que envia (só o dono)
 router.put('/configuracao', requireCapability('clinic:manage'), handle(async (req, res) => {
   const { organizationId } = req.access;
-  const { accessId, reminder = {} } = req.body || {};
+  const { accessId } = req.body || {};
   const access = isId(accessId) && await prisma.gleegoAccess.findFirst({
     where: { id: accessId, organizationId, kind: 'agent', revokedAt: null }, select: { id: true },
   });
   if (!access) throw new GleegoError(400, 'AGENTE', 'Escolha o agente que vai enviar as mensagens');
-  if (!REMINDER_HOURS.includes(reminder.hours)) throw new GleegoError(400, 'HORAS', 'Antecedência inválida');
-  const existing = await prisma.messageSetting.findUnique({ where: { organizationId } });
-  const data = {
-    accessId: access.id,
-    reminderHours: reminder.hours,
-    reminderText: validateText(reminder.text, REMINDER_VARS),
-    reminderEnabledAt: reminder.enabled === true ? existing?.reminderEnabledAt || new Date() : null,
-  };
-  await prisma.messageSetting.upsert({ where: { organizationId }, create: { organizationId, ...data }, update: data });
-  await logAudit(req, 'mensagens.configuradas', 'MessageSetting', organizationId, {
-    accessId: access.id, lembrete: reminder.enabled === true, horas: reminder.hours,
+  await prisma.messageSetting.upsert({
+    where: { organizationId }, create: { organizationId, accessId: access.id }, update: { accessId: access.id },
   });
+  await logAudit(req, 'mensagens.configuradas', 'MessageSetting', organizationId, { accessId: access.id });
+  res.json({ ok: true });
+}));
+
+function automationInput(body) {
+  const { kind, hoursBefore, text } = body || {};
+  if (!AUTOMATION_KINDS.includes(kind)) throw new GleegoError(400, 'TIPO', 'Tipo de automação inválido');
+  if (!AUTOMATION_HOURS.includes(hoursBefore)) throw new GleegoError(400, 'HORAS', 'Antecedência inválida');
+  return { kind, hoursBefore, text: validateText(text, REMINDER_VARS) };
+}
+
+async function requireAutomation(req) {
+  const automation = isId(req.params.id) && await prisma.messageAutomation.findFirst({
+    where: { id: req.params.id, organizationId: req.access.organizationId },
+  });
+  if (!automation) throw new GleegoError(404, 'AUTOMACAO', 'Automação não encontrada');
+  return automation;
+}
+
+// Automações de mensagem antes da consulta (só o dono)
+router.post('/automacoes', requireCapability('clinic:manage'), handle(async (req, res) => {
+  const { organizationId } = req.access;
+  const input = automationInput(req.body);
+  if (await prisma.messageAutomation.count({ where: { organizationId } }) >= MAX_AUTOMATIONS) {
+    throw new GleegoError(400, 'LIMITE', `A clínica pode ter até ${MAX_AUTOMATIONS} automações`);
+  }
+  const automation = await prisma.messageAutomation.create({
+    data: { ...input, organizationId, enabledAt: req.body.enabled === false ? null : new Date() },
+  });
+  await logAudit(req, 'mensagens.automacao_criada', 'MessageAutomation', automation.id, { kind: input.kind, horas: input.hoursBefore });
+  res.status(201).json({ id: automation.id });
+}));
+
+router.put('/automacoes/:id', requireCapability('clinic:manage'), handle(async (req, res) => {
+  const existing = await requireAutomation(req);
+  const input = automationInput(req.body);
+  // Mudar a antecedência conta como ligar agora, para não disparar o que já venceu.
+  const keeps = existing.enabledAt && existing.hoursBefore === input.hoursBefore;
+  const enabledAt = req.body.enabled === true ? (keeps ? existing.enabledAt : new Date()) : null;
+  await prisma.messageAutomation.update({ where: { id: existing.id }, data: { ...input, enabledAt } });
+  await logAudit(req, 'mensagens.automacao_alterada', 'MessageAutomation', existing.id, {
+    kind: input.kind, horas: input.hoursBefore, ligada: Boolean(enabledAt),
+  });
+  res.json({ ok: true });
+}));
+
+router.delete('/automacoes/:id', requireCapability('clinic:manage'), handle(async (req, res) => {
+  const existing = await requireAutomation(req);
+  await prisma.messageAutomation.delete({ where: { id: existing.id } });
+  await logAudit(req, 'mensagens.automacao_excluida', 'MessageAutomation', existing.id);
   res.json({ ok: true });
 }));
 
@@ -157,26 +198,29 @@ router.post('/', handle(async (req, res) => {
   res.status(201).json({ id: message.id });
 }));
 
-// POST /lembretes/pular - não envia um lembrete previsto
-router.post('/lembretes/pular', handle(async (req, res) => {
+// POST /previstas/pular - não envia uma mensagem automática prevista
+router.post('/previstas/pular', handle(async (req, res) => {
   const key = String(req.body?.key || '');
-  const [appointmentId, patientId, day] = key.split(':');
-  const appointment = isId(appointmentId) && parseDay(day) && await prisma.appointment.findFirst({
+  const [appointmentId, patientId, day, , , automationId] = key.split(':');
+  const automation = isId(automationId) && await prisma.messageAutomation.findFirst({
+    where: { id: automationId, organizationId: req.access.organizationId },
+  });
+  const appointment = automation && isId(appointmentId) && parseDay(day) && await prisma.appointment.findFirst({
     where: { id: appointmentId, organizationId: req.access.organizationId },
     select: { id: true, organizationId: true, professionalId: true },
   });
   if (!appointment || !tenant.canManageAppointment(req.access, appointment)) {
-    throw new GleegoError(404, 'LEMBRETE', 'Lembrete não encontrado');
+    throw new GleegoError(404, 'PREVISTA', 'Mensagem não encontrada');
   }
   const patient = await requirePatient(req, patientId);
   await prisma.outboundMessage.createMany({
     data: [{
-      organizationId: req.access.organizationId, patientId: patient.id, appointmentId, reminderKey: key.slice(0, 120),
-      kind: 'reminder', body: 'Lembrete não enviado a pedido da clínica', sendAt: new Date(), status: 'cancelled', createdBy: req.access.userId,
+      organizationId: req.access.organizationId, patientId: patient.id, appointmentId, reminderKey: key.slice(0, 200),
+      kind: automation.kind, body: 'Não enviada a pedido da clínica', sendAt: new Date(), status: 'cancelled', createdBy: req.access.userId,
     }],
     skipDuplicates: true,
   });
-  await logAudit(req, 'mensagens.lembrete_pulado', 'Appointment', appointmentId);
+  await logAudit(req, 'mensagens.prevista_pulada', 'Appointment', appointmentId);
   res.json({ ok: true });
 }));
 
