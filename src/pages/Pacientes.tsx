@@ -2,7 +2,7 @@ import { useState, useCallback } from "react";
 import { motion } from "framer-motion";
 import {
   Plus, Search, Filter, MoreHorizontal, Phone, Trash2, Edit,
-  Key, Bell, DollarSign, Copy, Loader2, CheckCircle2, XCircle, MapPin, FileText, Link2, Send
+  Key, DollarSign, Copy, Loader2, CheckCircle2, XCircle, MapPin, FileText, Link2, Send
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,7 +14,6 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Switch } from "@/components/ui/switch";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue
 } from "@/components/ui/select";
@@ -79,9 +78,20 @@ const emptyForm = (): Partial<Patient> => ({
   cep: "", street: "", number: "", complement: "", neighborhood: "", city: "", state: "",
   clinical_notes: "", health_history: "", medications: "", allergies: "",
   status: "active", billing_mode: "per_session", session_value: undefined,
-  monthly_value: undefined, charge_notification_mode: "whatsapp",
-  charge_day: 5, charge_time: "10:00", charge_enabled: false,
+  monthly_value: undefined, charge_day: 5,
 });
+
+function MonthlyDueDay({ value, onChange }: { value?: number; onChange: (day: number) => void }) {
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor="charge-day">Dia do vencimento</Label>
+      <Input id="charge-day" type="number" min={1} max={28} className="w-24" value={value || ""} onChange={e => onChange(Math.min(parseInt(e.target.value) || 0, 28))} />
+      <p className="text-xs text-muted-foreground">
+        A mensalidade é criada sozinha todo mês. Se o vencimento deste mês já passou, a primeira sai no mês que vem.
+      </p>
+    </div>
+  );
+}
 
 export default function Pacientes() {
   const qc = useQueryClient();
@@ -182,9 +192,7 @@ export default function Pacientes() {
       status: p.status || "active",
       billing_mode: p.billing_mode || "per_session",
       session_value: p.session_value, monthly_value: p.monthly_value,
-      charge_notification_mode: p.charge_notification_mode || "whatsapp",
-      charge_day: p.charge_day || 5, charge_time: p.charge_time || "10:00",
-      charge_enabled: p.charge_enabled || false,
+      charge_day: p.charge_day || 5,
     });
     setCpfStatus("idle");
     setCepFound(false);
@@ -257,10 +265,7 @@ export default function Pacientes() {
       billing_mode: p.billing_mode || "per_session",
       session_value: p.session_value,
       monthly_value: p.monthly_value,
-      charge_notification_mode: p.charge_notification_mode || "whatsapp",
       charge_day: p.charge_day || 5,
-      charge_time: p.charge_time || "10:00",
-      charge_enabled: p.charge_enabled || false,
     });
     setBillingOpen(true);
   };
@@ -273,10 +278,7 @@ export default function Pacientes() {
         billing_mode: form.billing_mode,
         session_value: form.session_value,
         monthly_value: form.monthly_value,
-        charge_notification_mode: form.charge_notification_mode,
         charge_day: form.charge_day,
-        charge_time: form.charge_time,
-        charge_enabled: form.charge_enabled,
       },
     }, {
       onSuccess: () => setBillingOpen(false),
@@ -387,11 +389,6 @@ export default function Pacientes() {
                     <span className="text-xs px-2 py-0.5 rounded-full bg-muted text-muted-foreground">
                       {p.billing_mode === "monthly" ? "Mensal" : "Por Sessão"}
                     </span>
-                    {p.charge_enabled && (
-                      <span className="text-xs ml-1 px-1.5 py-0.5 rounded-full bg-primary/10 text-primary">
-                        <Bell className="w-3 h-3 inline" />
-                      </span>
-                    )}
                   </td>
                   <td className="px-5 py-3.5">
                     <span className={`text-xs px-2.5 py-1 rounded-full font-medium ${p.status === "active" ? "bg-success/10 text-success" : "bg-muted text-muted-foreground"}`}>
@@ -413,7 +410,7 @@ export default function Pacientes() {
                           <Key className="w-4 h-4 mr-2" />Criar Acesso ao Portal
                         </DropdownMenuItem>
                         <DropdownMenuItem onClick={() => openBilling(p)}>
-                          <DollarSign className="w-4 h-4 mr-2" />Cobrança e Notificação
+                          <DollarSign className="w-4 h-4 mr-2" />Cobrança
                         </DropdownMenuItem>
                         {!isSecretary && (
                           <DropdownMenuItem onClick={() => navigate(`/prontuarios?patientId=${p.id}`)}>
@@ -651,40 +648,7 @@ export default function Pacientes() {
                   </div>
                 )}
               </div>
-
-              <div className="border-t pt-4">
-                <div className="flex items-center justify-between mb-4">
-                  <div>
-                    <Label className="text-base font-semibold">Notificação de Cobrança</Label>
-                    <p className="text-xs text-muted-foreground">Enviar lembrete automático de pagamento</p>
-                  </div>
-                  <Switch checked={form.charge_enabled || false} onCheckedChange={v => set("charge_enabled", v)} />
-                </div>
-
-                {form.charge_enabled && (
-                  <div className="grid grid-cols-3 gap-4">
-                    <div>
-                      <Label>Canal</Label>
-                      <Select value={form.charge_notification_mode || "whatsapp"} onValueChange={v => set("charge_notification_mode", v)}>
-                        <SelectTrigger><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="whatsapp">WhatsApp</SelectItem>
-                          <SelectItem value="email">E-mail</SelectItem>
-                          <SelectItem value="sms">SMS</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div>
-                      <Label>Dia do Mês</Label>
-                      <Input type="number" min={1} max={28} value={form.charge_day || 5} onChange={e => set("charge_day", parseInt(e.target.value))} />
-                    </div>
-                    <div>
-                      <Label>Horário</Label>
-                      <Input type="time" value={form.charge_time || "10:00"} onChange={e => set("charge_time", e.target.value)} />
-                    </div>
-                  </div>
-                )}
-              </div>
+              {form.billing_mode === "monthly" && <MonthlyDueDay value={form.charge_day} onChange={v => set("charge_day", v)} />}
             </TabsContent>
           </Tabs>
 
@@ -775,9 +739,9 @@ export default function Pacientes() {
       <Dialog open={billingOpen} onOpenChange={setBillingOpen}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
-            <DialogTitle>Cobrança e Notificações</DialogTitle>
+            <DialogTitle>Cobrança</DialogTitle>
             <DialogDescription>
-              Configure o modo de cobrança e notificação para {billingPatient?.name}
+              Como {billingPatient?.name} paga pelo atendimento
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-2">
@@ -804,40 +768,7 @@ export default function Pacientes() {
                 </div>
               )}
             </div>
-
-            <div className="border-t pt-4">
-              <div className="flex items-center justify-between mb-4">
-                <div>
-                  <Label className="text-base font-semibold">Notificação de Cobrança</Label>
-                  <p className="text-xs text-muted-foreground">Enviar lembrete automático de pagamento</p>
-                </div>
-                <Switch checked={form.charge_enabled || false} onCheckedChange={v => set("charge_enabled", v)} />
-              </div>
-
-              {form.charge_enabled && (
-                <div className="grid grid-cols-3 gap-4">
-                  <div>
-                    <Label>Canal</Label>
-                    <Select value={form.charge_notification_mode || "whatsapp"} onValueChange={v => set("charge_notification_mode", v)}>
-                      <SelectTrigger><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="whatsapp">WhatsApp</SelectItem>
-                        <SelectItem value="email">E-mail</SelectItem>
-                        <SelectItem value="sms">SMS</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div>
-                    <Label>Dia do Mês</Label>
-                    <Input type="number" min={1} max={28} value={form.charge_day || 5} onChange={e => set("charge_day", parseInt(e.target.value))} />
-                  </div>
-                  <div>
-                    <Label>Horário</Label>
-                    <Input type="time" value={form.charge_time || "10:00"} onChange={e => set("charge_time", e.target.value)} />
-                  </div>
-                </div>
-              )}
-            </div>
+            {form.billing_mode === "monthly" && <MonthlyDueDay value={form.charge_day} onChange={v => set("charge_day", v)} />}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setBillingOpen(false)}>Cancelar</Button>

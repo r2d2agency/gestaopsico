@@ -5,9 +5,13 @@ const { loadAccess, requireScope } = require('../middleware/access');
 const { hasPermission } = require('../permissions');
 const tenant = require('../tenant');
 const {
-  appointmentIdsFromNotes,
-  sessionIdsFromNotes,
+  accountStatusWhere,
+  accountTotals,
+  monthRange,
+  presentAccount,
   sessionBillingValue,
+  sessionCharge,
+  today,
 } = require('../services/billingService');
 
 const router = express.Router();
@@ -43,29 +47,15 @@ router.get('/patient-sessions/:patientId', requireScope('private', 'clinic'), as
       if (endDate) where.date.lte = new Date(endDate);
     }
 
-    // If unbilledOnly, exclude sessions that already have a linked account with invoiceRef
+    if (unbilledOnly === 'true') where.accountId = null;
+
     const sessions = await prisma.appointment.findMany({
       where,
       include: { patient: { select: { id: true, name: true, sessionValue: true, billingMode: true } } },
       orderBy: { date: 'asc' }
     });
 
-    // If unbilledOnly, filter out sessions that have an account referencing them
-    let result = sessions;
-    if (unbilledOnly === 'true') {
-      const accountNotes = await prisma.account.findMany({
-        where: { ...tenant.accountWhere(req.access), patientId: req.params.patientId },
-        select: { notes: true }
-      });
-      const billedSessionIds = new Set();
-      accountNotes.forEach(a => {
-        appointmentIdsFromNotes(a.notes).forEach(id => billedSessionIds.add(id));
-        sessionIdsFromNotes(a.notes).forEach(id => billedSessionIds.add(id));
-      });
-      result = sessions.filter(s => !billedSessionIds.has(s.id));
-    }
-
-    res.json(result);
+    res.json(sessions);
   } catch (err) {
     res.status(500).json({ error: 'Erro ao buscar sessões', details: err.message });
   }
@@ -91,20 +81,10 @@ router.post('/generate', requireScope('private', 'clinic'), async (req, res) => 
 
     if (!sessions.length) return res.status(404).json({ error: 'Nenhuma sessão encontrada' });
 
-    const existingAccounts = await prisma.account.findMany({
-      where: { ...tenant.accountWhere(req.access), patientId, type: 'receivable' },
-      select: { notes: true },
-    });
-    const alreadyBilled = new Set();
-    existingAccounts.forEach(account => {
-      appointmentIdsFromNotes(account.notes).forEach(id => alreadyBilled.add(id));
-      sessionIdsFromNotes(account.notes).forEach(id => alreadyBilled.add(id));
-    });
-    const newSessionIds = sessionIds.filter(id => !alreadyBilled.has(id));
-    if (!newSessionIds.length) {
+    const billableSessions = sessions.filter((s) => !s.accountId);
+    if (!billableSessions.length) {
       return res.status(409).json({ error: 'Todas as sessões selecionadas já possuem cobrança' });
     }
-    const billableSessions = sessions.filter(s => newSessionIds.includes(s.id));
 
     const totalValue = billableSessions.reduce((sum, s) => {
       return sum + sessionBillingValue(s, s.patient);
@@ -126,10 +106,16 @@ router.post('/generate', requireScope('private', 'clinic'), async (req, res) => 
         patientId,
         paymentMethod: paymentMethod || null,
         status: 'pending',
-        notes: `session_ids:${billableSessions.map(s => s.id).join(',')}`
       },
       include: { patient: { select: { id: true, name: true } } }
     });
+    const linked = await prisma.appointment.updateMany({
+      where: { id: { in: billableSessions.map((s) => s.id) }, accountId: null }, data: { accountId: account.id, paymentStatus: 'pending' },
+    });
+    if (linked.count !== billableSessions.length) {
+      await prisma.account.delete({ where: { id: account.id } });
+      return res.status(409).json({ error: 'Uma das sessões acabou de ser cobrada. Atualize a página e tente de novo.' });
+    }
 
     res.status(201).json({
       account,
@@ -153,54 +139,54 @@ router.get('/monthly-report', requireScope('private', 'clinic'), async (req, res
     const { month } = req.query; // YYYY-MM
     const privateOwner = sessionOwnership(req.access);
     if (!privateOwner) return res.status(403).json({ error: 'Sem permissão para ver o financeiro' });
-    const now = new Date();
-    const year = month ? parseInt(month.split('-')[0]) : now.getFullYear();
-    const mon = month ? parseInt(month.split('-')[1]) - 1 : now.getMonth();
-    const start = new Date(year, mon, 1);
-    const end = new Date(year, mon + 1, 0, 23, 59, 59);
+    const period = monthRange(month);
+    const reportMonth = month || today().slice(0, 7);
 
     // Current month accounts
     const accounts = await prisma.account.findMany({
-      where: { ...privateOwner, dueDate: { gte: start, lte: end } },
+      where: { ...privateOwner, ...accountStatusWhere(), dueDate: period },
       include: { patient: { select: { id: true, name: true } } }
     });
 
     // Future months (next 3 months)
-    const futureStart = new Date(year, mon + 1, 1);
-    const futureEnd = new Date(year, mon + 4, 0);
     const futureAccounts = await prisma.account.findMany({
-      where: { ...privateOwner, dueDate: { gte: futureStart, lte: futureEnd } }
+      where: { ...privateOwner, ...accountStatusWhere(), dueDate: { gte: monthRange(month, 1).gte, lte: monthRange(month, 3).lte } }
     });
 
     // Sessions this month (attended)
     const sessions = await prisma.appointment.findMany({
       where: {
         ...privateOwner,
-        date: { gte: start, lte: end },
+        date: period,
         attended: true,
         status: 'completed'
       },
-      include: { patient: { select: { id: true, name: true, sessionValue: true, monthlyValue: true, billingMode: true } } }
+      include: {
+        patient: { select: { id: true, name: true, sessionValue: true, monthlyValue: true, billingMode: true } },
+        couple: { include: { patient1: { select: { name: true, sessionValue: true } }, patient2: { select: { name: true } } } },
+      }
     });
 
     // Pacientes mensais contam o valor mensal uma vez; por sessão, soma as sessões.
     const monthlyPatients = {};
     sessions.forEach(s => {
-      if (!s.patientId) return;
-      if (!monthlyPatients[s.patientId]) {
-        monthlyPatients[s.patientId] = {
-          patientId: s.patientId,
-          patientName: s.patient?.name || 'Sem nome',
+      const key = s.patientId || s.coupleId;
+      const charge = sessionCharge(s);
+      if (!key || !charge) return;
+      if (!monthlyPatients[key]) {
+        monthlyPatients[key] = {
+          patientId: charge.patientId,
+          patientName: charge.name,
           billingMode: s.patient?.billingMode || 'per_session',
           sessions: [],
           totalValue: 0
         };
       }
-      const val = sessionBillingValue(s, s.patient);
-      monthlyPatients[s.patientId].sessions.push({
+      const val = charge.value;
+      monthlyPatients[key].sessions.push({
         id: s.id, date: s.date, value: val, duration: s.duration, type: s.type
       });
-      if (s.patient?.billingMode !== 'monthly') monthlyPatients[s.patientId].totalValue += val;
+      if (s.patient?.billingMode !== 'monthly') monthlyPatients[key].totalValue += val;
     });
     Object.values(monthlyPatients).forEach((group) => {
       if (group.billingMode === 'monthly') {
@@ -209,34 +195,19 @@ router.get('/monthly-report', requireScope('private', 'clinic'), async (req, res
       }
     });
 
-    const receivables = accounts.filter(a => a.type === 'receivable');
-    const payables = accounts.filter(a => a.type === 'payable');
-
-    const revenueReceived = receivables.filter(a => a.status === 'paid').reduce((s, a) => s + Number(a.value), 0);
-    const revenuePending = receivables.filter(a => a.status === 'pending').reduce((s, a) => s + Number(a.value), 0);
-    const revenueOverdue = receivables.filter(a => a.status === 'overdue').reduce((s, a) => s + Number(a.value), 0);
-    const totalExpenses = payables.reduce((s, a) => s + Number(a.value), 0);
-    const expensesPaid = payables.filter(a => a.status === 'paid').reduce((s, a) => s + Number(a.value), 0);
+    const revenue = accountTotals(accounts.filter(a => a.type === 'receivable'));
+    const expenses = accountTotals(accounts.filter(a => a.type === 'payable'));
     const futureRevenue = futureAccounts.filter(a => a.type === 'receivable').reduce((s, a) => s + Number(a.value), 0);
 
     res.json({
-      month: `${year}-${String(mon + 1).padStart(2, '0')}`,
-      revenue: {
-        received: revenueReceived,
-        pending: revenuePending,
-        overdue: revenueOverdue,
-        total: revenueReceived + revenuePending + revenueOverdue
-      },
-      expenses: {
-        total: totalExpenses,
-        paid: expensesPaid,
-        pending: totalExpenses - expensesPaid
-      },
-      cashFlow: revenueReceived - expensesPaid,
+      month: reportMonth,
+      revenue: { received: revenue.paid, pending: revenue.pending, overdue: revenue.overdue, total: revenue.total },
+      expenses: { total: expenses.total, paid: expenses.paid, pending: expenses.total - expenses.paid },
+      cashFlow: revenue.paid - expenses.paid,
       futureRevenue,
       sessionCount: sessions.length,
       patientBreakdown: Object.values(monthlyPatients),
-      accounts: accounts.map(a => ({
+      accounts: accounts.map(presentAccount).map(a => ({
         id: a.id, type: a.type, description: a.description, value: Number(a.value),
         dueDate: a.dueDate, status: a.status, category: a.category,
         patientName: a.patient?.name, paymentMethod: a.paymentMethod

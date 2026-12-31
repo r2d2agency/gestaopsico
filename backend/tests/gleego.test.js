@@ -31,7 +31,7 @@ function table(name, join = (r) => r) {
     findMany: async ({ where } = {}) => db[name].filter((r) => matches(r, where)).map(join),
     findFirst: async ({ where } = {}) => { const r = db[name].find((x) => matches(x, where)); return r ? join(r) : null; },
     findUnique: async ({ where }) => { const r = db[name].find((x) => matches(x, where)); return r ? join(r) : null; },
-    create: async ({ data }) => { const r = { id: uuid(1000 + nextId++), ...data }; db[name].push(r); return join(r); },
+    create: async ({ data }) => { const r = { id: uuid(1000 + nextId++), ...(name === 'appointment' ? { accountId: null } : {}), ...data }; db[name].push(r); return join(r); },
     count: async ({ where }) => db[name].filter((r) => matches(r, where)).length,
     updateMany: async ({ where, data }) => { const rows = db[name].filter((r) => matches(r, where)); rows.forEach((r) => Object.assign(r, data)); return { count: rows.length }; },
     update: async ({ where, data }) => { const r = db[name].find((x) => matches(x, where)); Object.assign(r, data); return join(r); },

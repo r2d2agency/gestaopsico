@@ -188,6 +188,9 @@ router.post('/xlsx', async (req, res) => {
     }
 
     // ── EXECUTE IMPORT ──────────────────────────────────────
+    // Tudo entra na clínica de quem importa; sem isso, não aparece nas telas dela.
+    const importer = await prisma.user.findUnique({ where: { id: userId }, select: { organizationId: true } });
+    const owner = importer?.organizationId ? { organizationId: importer.organizationId, scope: 'clinic' } : {};
     const batch = await prisma.importBatch.create({
       data: {
         professionalId: userId,
@@ -223,6 +226,7 @@ router.post('/xlsx', async (req, res) => {
       }
       const created = await prisma.patient.create({
         data: {
+          ...owner,
           professionalId: userId,
           name: p.name,
           email: p.email,
@@ -284,6 +288,7 @@ router.post('/xlsx', async (req, res) => {
 
       const appt = await prisma.appointment.create({
         data: {
+          ...owner,
           professionalId: userId,
           patientId: isCouple ? null : patientId,
           coupleId: coupleId || null,
@@ -305,7 +310,9 @@ router.post('/xlsx', async (req, res) => {
       if (s.status === 'completed' && s.value > 0) {
         await prisma.account.create({
           data: {
+            ...owner,
             professionalId: userId,
+            appointments: { connect: { id: appt.id } },
             type: 'receivable',
             description: `Sessão ${isCouple ? 'casal' : 'individual'} - ${s.patientName}`,
             value: s.value,

@@ -7,7 +7,7 @@ const prisma = require('../db');
 const { CLINICIAN_ROLES } = require('../permissions');
 const { logAudit } = require('../services/auditService');
 const { notifyUsers } = require('../services/notificationService');
-const { removeReceivableForAppointment, sessionBillingValue } = require('../services/billingService');
+const { removeReceivableForAppointment } = require('../services/billingService');
 const {
   ACTIVE_STATUSES, GleegoError, addDays, bookingRules, clinicNow, dayKey, freeSlots,
   hashKey, parseDay, phoneKey, plain, publicAppointment, sameFirstName, toMinutes,
@@ -371,9 +371,7 @@ router.post('/consultas/:id/cancelar', requireBooking, handle(async (req, res) =
   const appointment = await prisma.appointment.update({
     where: { id: existing.id }, data: { status: 'cancelled', attended: false }, include: { patient: true },
   });
-  await removeReceivableForAppointment(
-    appointment.id, appointment.professionalId, sessionBillingValue(appointment, appointment.patient), prisma,
-  );
+  await removeReceivableForAppointment(appointment.id);
   await finish(req, appointment, 'gleego.appointment_cancelled', 'Consulta cancelada pelo Whats Gleego');
   res.json({ ok: true });
 }));

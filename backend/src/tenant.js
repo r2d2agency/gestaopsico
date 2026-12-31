@@ -183,7 +183,7 @@ function canReadRecord(ctx, record) {
 function visibleAppointment(ctx, appointment) {
   if (canManageAppointment(ctx, appointment) || canReadRecord(ctx, appointment)) return appointment;
   const copy = { ...appointment };
-  for (const field of ['secretaryNote', 'value', 'paymentStatus', 'contactPhone', 'contactName', 'patientReview']) delete copy[field];
+  for (const field of ['secretaryNote', 'value', 'paymentStatus', 'contactPhone', 'contactName', 'patientReview', 'accountId']) delete copy[field];
   if (copy.type !== 'blocked') delete copy.notes;
   return copy;
 }

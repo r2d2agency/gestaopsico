@@ -153,7 +153,7 @@ function BillCard({ item, index }: { item: any; index: number }) {
                 <p className="text-sm font-medium text-foreground truncate">{item.description || "Pagamento"}</p>
                 <p className="text-[10px] text-muted-foreground">
                   {item.dueDate
-                    ? `Vence em ${new Date(item.dueDate).toLocaleDateString("pt-BR")}`
+                    ? `Vence em ${new Date(item.dueDate).toLocaleDateString("pt-BR", { timeZone: "UTC" })}`
                     : item.createdAt ? new Date(item.createdAt).toLocaleDateString("pt-BR") : ""}
                 </p>
                 {item.paidAt && (

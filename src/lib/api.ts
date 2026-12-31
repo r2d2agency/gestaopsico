@@ -202,10 +202,6 @@ export const financeiroApi = {
     if (params) Object.entries(params).forEach(([k, v]) => { if (v) clean[k] = v; });
     return apiRequest<Pagamento[]>(`/financeiro?${new URLSearchParams(clean)}`);
   },
-  summary: (month?: string) =>
-    apiRequest<FinanceiroSummary>(`/financeiro/summary${month ? `?month=${month}` : ""}`),
-  update: (id: string, data: Partial<Pagamento>) =>
-    apiRequest<Pagamento>(`/financeiro/${id}`, { method: "PUT", body: data }),
 };
 
 // Invoices / Faturas
@@ -339,20 +335,11 @@ export interface Prontuario {
 
 export interface Pagamento {
   id: string;
-  consulta_id: string;
   patient_name: string;
   date: string;
   value: number;
-  method: "pix" | "card" | "cash" | "insurance";
+  method: string | null;
   status: "pending" | "paid" | "overdue" | "cancelled";
-  type: "individual" | "couple";
-}
-
-export interface FinanceiroSummary {
-  total_revenue: number;
-  received: number;
-  pending: number;
-  average_ticket: number;
 }
 
 export interface DashboardSummary {

@@ -7,6 +7,7 @@ const { getStoredAudioPath, decodeHeaderValue } = require('../utils/messageAudio
 
 const router = express.Router();
 const prisma = require('../db');
+const { accountStatusWhere, accountTotals, presentAccount } = require('../services/billingService');
 
 function canAccessPortalMessage(user, message) {
   if (!user || !message) return false;
@@ -192,9 +193,9 @@ router.get('/financial', authMiddleware, async (req, res) => {
     if (!user?.patientId) return res.status(403).json({ error: 'Acesso negado' });
 
     // Pull from accounts (real billing entries) + legacy payments table
-    const [accounts, sessions] = await Promise.all([
+    const [rows, sessions] = await Promise.all([
       prisma.account.findMany({
-        where: { patientId: user.patientId, type: 'receivable' },
+        where: { patientId: user.patientId, type: 'receivable', ...accountStatusWhere() },
         orderBy: { dueDate: 'desc' },
       }),
       prisma.appointment.count({
@@ -202,10 +203,8 @@ router.get('/financial', authMiddleware, async (req, res) => {
       }),
     ]);
 
-    const total = accounts.reduce((s, a) => s + Number(a.value), 0);
-    const paid = accounts.filter(a => a.status === 'paid').reduce((s, a) => s + Number(a.value), 0);
-    const pending = accounts.filter(a => a.status === 'pending').reduce((s, a) => s + Number(a.value), 0);
-    const overdue = accounts.filter(a => a.status === 'overdue').reduce((s, a) => s + Number(a.value), 0);
+    const accounts = rows.map(presentAccount);
+    const { total, paid, pending, overdue } = accountTotals(accounts);
 
     const items = accounts.map(a => ({
       id: a.id,

@@ -7,9 +7,11 @@ const tenant = require('../tenant');
 const { logAudit } = require('../services/auditService');
 const { notifyUsers } = require('../services/notificationService');
 const {
+  accountStatus,
   ensureReceivableForAppointment,
+  monthRange,
   removeReceivableForAppointment,
-  sessionBillingValue,
+  today,
 } = require('../services/billingService');
 
 const router = express.Router();
@@ -73,7 +75,6 @@ function normalizeAppointmentInput(body = {}, fallbackProfessionalId) {
     duration: raw.duration,
     value: raw.value,
     status: raw.status,
-    paymentStatus: raw.paymentStatus ?? raw.payment_status,
     mode: raw.mode,
     attended: raw.attended,
     notes: raw.notes,
@@ -362,7 +363,7 @@ router.put('/:id/paciente', async (req, res) => {
       ]);
       // Enquanto não foi conferida, a consulta não gerou cobrança: ainda dá para trocar.
       const closed = !appointment.patientReview && (!OPEN_STATUSES.includes(appointment.status) || appointment.attended);
-      if (closed || records || payments) {
+      if (closed || records || payments || appointment.accountId) {
         return res.status(409).json({ error: 'Esta consulta já foi realizada, cobrada ou tem prontuário. O paciente não pode mais ser trocado.' });
       }
     }
@@ -402,7 +403,7 @@ router.put('/:id/paciente', async (req, res) => {
       });
     });
     // Sessões já realizadas estavam com a cobrança esperando esta conferência.
-    for (const { id, professionalId } of reviewed) await ensureAppointmentReceivable({ id }, professionalId);
+    for (const { id } of reviewed) await ensureReceivableForAppointment(id);
     await logAudit(req, swapping ? 'agenda.patient_changed' : 'agenda.patient_confirmed', 'Appointment', appointment.id, {
       patientId: target.id, ...(swapping ? { previousPatientId: previous.id } : {}), telefoneAtualizado: Boolean(savePhone),
     });
@@ -483,7 +484,7 @@ router.post('/:id/cancel', async (req, res) => {
       where: { id: req.params.id },
       data: { status: 'cancelled', attended: false },
     });
-    await removeAppointmentReceivable(existing, existing.professionalId);
+    await removeReceivableForAppointment(existing.id);
     await logAudit(req, 'appointment.cancelled', 'Appointment', req.params.id, { scope: existing.scope });
     res.json({ message: 'Consulta cancelada' });
   } catch (err) {
@@ -491,51 +492,20 @@ router.post('/:id/cancel', async (req, res) => {
   }
 });
 
-async function ensureAppointmentReceivable(appointment, professionalId) {
-  const fullAppointment = appointment.patient
-    ? appointment
-    : await prisma.appointment.findFirst({
-        where: { id: appointment.id },
-        include: {
-          patient: true,
-          professional: { select: { organizationId: true } },
-        },
-      });
-  if (!fullAppointment) return null;
-  return ensureReceivableForAppointment(fullAppointment, professionalId, prisma);
-}
-
-async function removeAppointmentReceivable(appointment, professionalId) {
-  const fullAppointment = appointment.patient
-    ? appointment
-    : await prisma.appointment.findFirst({
-        where: { id: appointment.id },
-        include: { patient: true },
-      });
-  const value = fullAppointment?.patient
-    ? sessionBillingValue(fullAppointment, fullAppointment.patient)
-    : (appointment.value ? Number(appointment.value) : 0);
-  await removeReceivableForAppointment(appointment.id, professionalId, value, prisma);
-}
-
 // POST /api/consultas/:id/attend - mark attendance and auto-create receivable
 router.post('/:id/attend', async (req, res) => {
   try {
     const apt = await assertAppointmentOwnership(req.access, req.params.id, 'agenda:manage');
     if (!apt) return res.status(404).json({ error: 'Consulta não encontrada' });
     if (apt.patientReview) return res.status(409).json({ error: REVIEW_FIRST });
-    const fullApt = await prisma.appointment.findFirst({
-      where: { id: req.params.id },
-      include: { patient: true },
-    });
 
     await prisma.appointment.update({
       where: { id: req.params.id },
       data: { attended: true, status: 'completed' }
     });
 
-    const account = await ensureAppointmentReceivable(fullApt, fullApt.professionalId);
-    await logAudit(req, 'appointment.attended', 'Appointment', req.params.id, { scope: fullApt.scope });
+    const account = await ensureReceivableForAppointment(apt.id);
+    await logAudit(req, 'appointment.attended', 'Appointment', req.params.id, { scope: apt.scope });
     res.json({
       message: account
         ? 'Comparecimento registrado e cobrança gerada'
@@ -565,10 +535,9 @@ router.post('/:id/miss', async (req, res) => {
 
     let account = null;
     if (charge) {
-      const fullApt = await prisma.appointment.findFirst({ where: { id: req.params.id }, include: { patient: true } });
-      account = await ensureAppointmentReceivable(fullApt, fullApt.professionalId);
+      account = await ensureReceivableForAppointment(apt.id);
     } else {
-      await removeAppointmentReceivable(apt, apt.professionalId);
+      await removeReceivableForAppointment(apt.id);
     }
     await logAudit(req, 'appointment.missed', 'Appointment', req.params.id, { scope: apt.scope, charge });
 
@@ -590,7 +559,7 @@ router.post('/:id/reset-status', async (req, res) => {
       where: { id: apt.id },
       data: { attended: false, status: 'scheduled' },
     });
-    await removeAppointmentReceivable(apt, apt.professionalId);
+    await removeReceivableForAppointment(apt.id);
     res.json({ message: 'Status revertido' });
   } catch (err) {
     res.status(500).json({ error: 'Erro ao reverter status', details: err.message });
@@ -604,46 +573,25 @@ router.get('/sessions-by-patient/list', requireScope('private', 'clinic'), async
     const { month } = req.query;
     const scopeWhere = agendaWhere(req.access, req.query?.professionalId || req.query?.professional_id);
     if (!scopeWhere) return res.status(403).json({ error: 'Sem permissão para ver esta agenda' });
-    const financeWhere = tenant.accountWhere(req.access);
-    if (!financeWhere) return res.status(403).json({ error: 'Sem permissão para ver cobranças' });
-    const now = new Date();
-    const [y, m] = month
-      ? month.split('-').map(Number)
-      : [now.getFullYear(), now.getMonth() + 1];
-    const start = new Date(y, m - 1, 1);
-    const end = new Date(y, m, 0, 23, 59, 59);
+    if (!tenant.accountWhere(req.access)) return res.status(403).json({ error: 'Sem permissão para ver cobranças' });
+    const reportMonth = month || today().slice(0, 7);
 
     const appointments = await prisma.appointment.findMany({
       where: {
         ...scopeWhere,
-        date: { gte: start, lte: end },
+        date: monthRange(reportMonth),
         type: { not: 'blocked' },
       },
       include: {
         patient: { select: { id: true, name: true, sessionValue: true, billingMode: true } },
         couple: { select: { id: true, name: true } },
+        account: true,
       },
       orderBy: [{ date: 'asc' }, { time: 'asc' }],
     });
 
-    // Map appointment -> linked receivable status (if any)
-    const apptIds = appointments.map(a => a.id);
-    const accounts = apptIds.length
-      ? await prisma.account.findMany({
-          where: {
-            ...financeWhere,
-            type: 'receivable',
-            OR: apptIds.map(id => ({ notes: { contains: `appointment_id:${id}` } })),
-          },
-          select: { id: true, status: true, notes: true, value: true, paidAt: true },
-        })
-      : [];
-
-    const acctByAppt = {};
-    accounts.forEach(a => {
-      const m = a.notes && a.notes.match(/appointment_id:([a-f0-9-]+)/);
-      if (m) acctByAppt[m[1]] = a;
-    });
+    // Cada cobrança entra uma vez nos totais, mesmo com várias sessões.
+    const counted = new Set();
 
     // Group by patient/couple
     const groups = {};
@@ -659,7 +607,7 @@ router.get('/sessions-by-patient/list', requireScope('private', 'clinic'), async
           totals: { attended: 0, missed: 0, pending: 0, totalValue: 0, paidValue: 0, dueValue: 0 },
         };
       }
-      const acct = acctByAppt[apt.id] || null;
+      const acct = apt.account && tenant.canReadAccount(req.access, apt.account) ? apt.account : null;
       const value = apt.value
         ? Number(apt.value)
         : (apt.patient?.sessionValue ? Number(apt.patient.sessionValue) : 0);
@@ -674,14 +622,15 @@ router.get('/sessions-by-patient/list', requireScope('private', 'clinic'), async
         attended: apt.attended,
         value,
         accountId: acct?.id || null,
-        accountStatus: acct?.status || null,
+        accountStatus: acct ? accountStatus(acct) : null,
         accountPaidAt: acct?.paidAt || null,
       };
       groups[key].sessions.push(session);
       if (apt.attended) groups[key].totals.attended += 1;
       else if (apt.status === 'missed_charged' || apt.status === 'missed_free') groups[key].totals.missed += 1;
       else groups[key].totals.pending += 1;
-      if (acct) {
+      if (acct && acct.status !== 'cancelled' && !counted.has(acct.id)) {
+        counted.add(acct.id);
         groups[key].totals.totalValue += Number(acct.value);
         if (acct.status === 'paid') groups[key].totals.paidValue += Number(acct.value);
         else groups[key].totals.dueValue += Number(acct.value);
@@ -689,7 +638,7 @@ router.get('/sessions-by-patient/list', requireScope('private', 'clinic'), async
     }
 
     res.json({
-      month: `${y}-${String(m).padStart(2, '0')}`,
+      month: reportMonth,
       patients: Object.values(groups).sort((a, b) => a.name.localeCompare(b.name)),
     });
   } catch (err) {

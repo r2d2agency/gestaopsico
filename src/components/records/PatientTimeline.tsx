@@ -10,11 +10,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import { format, parseISO } from "date-fns";
 import { ptBR } from "date-fns/locale";
-import { Brain, TrendingUp, AlertTriangle, Tag, Calendar, FileText, Sparkles, User, Clock, Video, CheckCircle2, XCircle, MessageSquare, Copy, Check } from "lucide-react";
+import { Brain, TrendingUp, AlertTriangle, Tag, Calendar, Sparkles, User, Clock, Video, MessageSquare, Copy, Check } from "lucide-react";
 import { motion } from "framer-motion";
 import { cn } from "@/lib/utils";
 import StructuredSessionContent from "../telehealth/StructuredSessionContent";
-
 
 
 interface Props {
@@ -27,7 +26,7 @@ interface Props {
 export default function PatientTimeline({ patients, selectedPatientId, onSelectPatient, appointments = [] }: Props) {
   const [analysis, setAnalysis] = useState<PatientAnalysis | null>(null);
   const [analysisLoading, setAnalysisLoading] = useState(false);
-  const [selectedForBilling, setSelectedForBilling] = useState<string[]>([]);
+
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const formatDate = (dateStr: string) => {
@@ -91,29 +90,6 @@ export default function PatientTimeline({ patients, selectedPatientId, onSelectP
     today.setHours(0, 0, 0, 0);
     return aptDate >= today && a.status !== "cancelled" && a.status !== "completed";
   }).sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
-
-  const billableSessions = patientApts.filter(a => 
-    (a.status === "completed" || a.attended === true) && a.payment_status === "pending"
-  );
-
-  const totalBilling = billableSessions
-    .filter(s => selectedForBilling.includes(s.id))
-    .reduce((acc, s) => acc + (s.value || 0), 0);
-
-  const handleCloseBilling = () => {
-    if (selectedForBilling.length === 0) {
-      toast.error("Selecione pelo menos uma sessão para faturar");
-      return;
-    }
-    const dates = billableSessions
-      .filter(s => selectedForBilling.includes(s.id))
-      .map(s => format(new Date(s.date), "dd/MM"))
-      .join(", ");
-    
-    toast.success(`Faturamento de R$ ${(totalBilling / 100).toFixed(2)} gerado para as sessões: ${dates}`);
-    // Here we would call an API to generate the invoice
-    setSelectedForBilling([]);
-  };
 
   return (
     <div className="space-y-4">
@@ -195,58 +171,6 @@ export default function PatientTimeline({ patients, selectedPatientId, onSelectP
             </Card>
           )}
 
-          {/* Billing Section */}
-          {billableSessions.length > 0 && (
-            <Card className="border-primary/20 bg-primary/5">
-              <CardHeader className="pb-2">
-                <CardTitle className="text-sm flex items-center justify-between">
-                  <div className="flex items-center gap-1.5">
-                    <Sparkles className="w-4 h-4 text-primary" /> Faturamento Pendente
-                  </div>
-                  <Badge variant="outline" className="bg-primary/10 text-primary border-primary/20">
-                    {billableSessions.length} sessões
-                  </Badge>
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="space-y-2">
-                  {billableSessions.map(session => (
-                    <div key={session.id} className="flex items-center justify-between p-2 rounded-lg bg-background border border-border/50">
-                      <div className="flex items-center gap-3">
-                        <input
-                          type="checkbox"
-                          checked={selectedForBilling.includes(session.id)}
-                          onChange={(e) => {
-                            if (e.target.checked) setSelectedForBilling(prev => [...prev, session.id]);
-                            else setSelectedForBilling(prev => prev.filter(id => id !== session.id));
-                          }}
-                          className="w-4 h-4 rounded border-gray-300 text-primary focus:ring-primary"
-                        />
-                        <div>
-                          <p className="text-xs font-medium text-foreground">
-                            {format(new Date(session.date), "dd/MM/yyyy")} - {session.time}
-                          </p>
-                          <p className="text-[10px] text-muted-foreground">Valor: R$ {(session.value / 100).toFixed(2)}</p>
-                        </div>
-                      </div>
-                      <Badge variant="outline" className="text-[9px] uppercase">Pendente</Badge>
-                    </div>
-                  ))}
-                </div>
-                
-                <div className="pt-2 border-t border-primary/10 flex items-center justify-between">
-                  <div>
-                    <p className="text-[10px] text-muted-foreground uppercase font-semibold">Total Selecionado</p>
-                    <p className="text-lg font-bold text-primary">R$ {(totalBilling / 100).toFixed(2)}</p>
-                  </div>
-                  <Button size="sm" onClick={handleCloseBilling} disabled={selectedForBilling.length === 0}>
-                    Fechar Faturamento
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
           {/* Upcoming Sessions */}
           {upcomingApts.length > 0 && (
             <div className="space-y-3">
@@ -269,7 +193,7 @@ export default function PatientTimeline({ patients, selectedPatientId, onSelectP
                           ) : (
                             <Badge className="text-[9px] bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400 border-0">PRESENCIAL</Badge>
                           )}
-                          <span className="text-[10px] text-muted-foreground">R$ {(apt.value / 100).toFixed(2)}</span>
+                          <span className="text-[10px] text-muted-foreground">{Number(apt.value || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</span>
                         </div>
                       </CardContent>
                     </Card>
@@ -471,7 +395,6 @@ export default function PatientTimeline({ patients, selectedPatientId, onSelectP
                             </div>
                           </TabsContent>
 
-
                         </Tabs>
                       ) : (
                         <div className="space-y-3 mt-3 p-4 bg-muted/20 rounded-xl border border-border/40">
@@ -496,7 +419,6 @@ export default function PatientTimeline({ patients, selectedPatientId, onSelectP
                           )}
                         </div>
                       )}
-
 
                       {record.themes && record.themes.length > 0 && (
                         <div className="flex gap-1 mt-2.5 flex-wrap">

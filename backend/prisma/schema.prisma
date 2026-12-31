@@ -447,12 +447,16 @@ model Appointment {
   payments       Payment[]
   telehealthSessions TelehealthSession[]
   scope          String         @default("private") @db.VarChar(20)
+  /// Cobrança desta sessão. Várias sessões podem estar na mesma cobrança.
+  accountId      String?        @map("account_id") @db.Uuid
+  account        Account?       @relation(fields: [accountId], references: [id])
   payoutItems    PayoutItem[]
   invoices       Invoice[]
 
   @@index([scope])
   @@index([organizationId, date])
   @@index([professionalId, scope, date])
+  @@index([accountId])
   @@map("appointments")
 }
 
@@ -540,6 +544,9 @@ model Account {
   paymentMethod  String?  @map("payment_method") @db.VarChar(20)
   notes          String?
   recurrence     String?  @db.VarChar(20)
+  /// Primeiro dia do mês, só nas mensalidades geradas pelo sistema.
+  referenceMonth DateTime? @map("reference_month") @db.Date
+  appointments   Appointment[]
   importBatchId  String?  @map("import_batch_id") @db.Uuid
   importBatch    ImportBatch? @relation(fields: [importBatchId], references: [id])
   scope          String   @default("private") @db.VarChar(20)
@@ -547,6 +554,7 @@ model Account {
 
   @@index([scope])
   @@index([organizationId, scope, dueDate])
+  @@unique([patientId, referenceMonth])
   @@map("accounts")
 }
 

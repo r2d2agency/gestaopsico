@@ -448,14 +448,7 @@ router.post('/:id/start', async (req, res) => {
             where: { id: apt.id },
             data: { attended: true, status: 'completed' },
           });
-          const fullApt = await prisma.appointment.findFirst({
-            where: { id: apt.id },
-            include: {
-              patient: true,
-              professional: { select: { organizationId: true } },
-            },
-          });
-          if (fullApt) await ensureReceivableForAppointment(fullApt, req.userId, prisma);
+          await ensureReceivableForAppointment(apt.id);
         }
       } catch (e) {
         console.warn('Auto-attend failed:', e.message);

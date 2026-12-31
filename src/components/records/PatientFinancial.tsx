@@ -234,7 +234,7 @@ export default function PatientFinancial({ patientId, patientName }: Props) {
                   <div className="flex-1 flex items-center justify-between gap-3">
                     <div>
                       <p className="text-sm font-medium text-foreground">
-                        {format(new Date(s.date), "dd 'de' MMM yyyy", { locale: ptBR })}
+                        {format(new Date(`${s.date.slice(0, 10)}T12:00:00`), "dd 'de' MMM yyyy", { locale: ptBR })}
                         <span className="text-xs text-muted-foreground ml-2">{s.time}</span>
                       </p>
                       <p className="text-[11px] text-muted-foreground">
@@ -315,7 +315,7 @@ export default function PatientFinancial({ patientId, patientName }: Props) {
                       <div className="flex items-center gap-3 text-[11px] text-muted-foreground mt-0.5">
                         <span className="flex items-center gap-1">
                           <CalendarClock className="w-3 h-3" />
-                          Vence {format(new Date(a.dueDate), "dd/MM/yyyy")}
+                          Vence {format(new Date(`${a.dueDate.slice(0, 10)}T12:00:00`), "dd/MM/yyyy")}
                         </span>
                         {a.paidAt && (
                           <span className="text-success">

@@ -7,10 +7,13 @@ const { canAccessPatient, resolveProfessionalId } = require('../services/accessS
 const tenant = require('../tenant');
 const { logAudit } = require('../services/auditService');
 const {
-  appointmentIdsFromNotes,
-  sessionIdsFromNotes,
+  accountStatusWhere,
+  accountTotals,
+  monthRange,
+  presentAccount,
   sessionBillingValue,
   syncAppointmentPaymentStatus,
+  today,
 } = require('../services/billingService');
 
 const router = express.Router();
@@ -42,37 +45,21 @@ router.get('/', requireScope('private', 'clinic'), async (req, res) => {
     const where = { ...ownership };
 
     if (type) where.type = type;
-    if (status) where.status = status;
+    const filters = [accountStatusWhere(status || (period === 'open' || period === 'overdue' ? period : ''))];
     if (category) where.category = category;
     if (patientId) where.patientId = patientId;
 
     // Period shortcuts: this_month, next_month, last_month, open, overdue, ou YYYY-MM
     if (period) {
-      const now = new Date();
-      const y = now.getFullYear();
-      const m = now.getMonth();
-      const ymMatch = /^(\d{4})-(\d{1,2})$/.exec(period);
-      if (ymMatch) {
-        const yy = parseInt(ymMatch[1], 10);
-        const mm = parseInt(ymMatch[2], 10) - 1;
-        where.dueDate = { gte: new Date(yy, mm, 1), lte: new Date(yy, mm + 1, 0, 23, 59, 59) };
-      } else if (period === 'this_month') {
-        where.dueDate = { gte: new Date(y, m, 1), lte: new Date(y, m + 1, 0, 23, 59, 59) };
-      } else if (period === 'next_month') {
-        where.dueDate = { gte: new Date(y, m + 1, 1), lte: new Date(y, m + 2, 0, 23, 59, 59) };
-      } else if (period === 'last_month') {
-        where.dueDate = { gte: new Date(y, m - 1, 1), lte: new Date(y, m, 0, 23, 59, 59) };
-      } else if (period === 'open') {
-        where.status = { in: ['pending', 'overdue'] };
-      } else if (period === 'overdue') {
-        where.status = 'overdue';
-        where.dueDate = { lt: new Date() };
-      }
+      const offset = { last_month: -1, this_month: 0, next_month: 1 }[period];
+      if (/^\d{4}-\d{1,2}$/.test(period)) where.dueDate = monthRange(period);
+      else if (offset !== undefined) where.dueDate = monthRange(today(), offset);
     } else if (startDate || endDate) {
       where.dueDate = {};
       if (startDate) where.dueDate.gte = new Date(startDate);
       if (endDate) where.dueDate.lte = new Date(endDate);
     }
+    where.AND = filters;
 
     const [data, total] = await Promise.all([
       prisma.account.findMany({
@@ -85,7 +72,7 @@ router.get('/', requireScope('private', 'clinic'), async (req, res) => {
       prisma.account.count({ where })
     ]);
 
-    res.json({ data, total });
+    res.json({ data: data.map(presentAccount), total });
   } catch (err) {
     res.status(500).json({ error: 'Erro ao listar contas', details: err.message });
   }
@@ -97,40 +84,23 @@ router.get('/summary', requireScope('private', 'clinic'), async (req, res) => {
     const { month } = req.query;
     const ownership = accountScopeWhere(req.access);
     if (!ownership) return res.status(403).json({ error: 'Sem permissão para este escopo' });
-    const now = new Date();
-    const year = month ? parseInt(month.split('-')[0]) : now.getFullYear();
-    const mon = month ? parseInt(month.split('-')[1]) - 1 : now.getMonth();
-    const start = new Date(year, mon, 1);
-    const end = new Date(year, mon + 1, 0);
-
     const accounts = await prisma.account.findMany({
-      where: {
-        ...ownership,
-        dueDate: { gte: start, lte: end }
-      }
+      where: { ...ownership, dueDate: monthRange(month) },
+      select: { type: true, value: true, status: true, dueDate: true },
     });
-
-    const receivable = accounts.filter(a => a.type === 'receivable');
-    const payable = accounts.filter(a => a.type === 'payable');
-
-    const totalReceivable = receivable.reduce((s, a) => s + Number(a.value), 0);
-    const totalPayable = payable.reduce((s, a) => s + Number(a.value), 0);
-    const receivedAmount = receivable.filter(a => a.status === 'paid').reduce((s, a) => s + Number(a.value), 0);
-    const paidAmount = payable.filter(a => a.status === 'paid').reduce((s, a) => s + Number(a.value), 0);
-    const pendingReceivable = receivable.filter(a => a.status === 'pending').reduce((s, a) => s + Number(a.value), 0);
-    const pendingPayable = payable.filter(a => a.status === 'pending').reduce((s, a) => s + Number(a.value), 0);
-    const overdueReceivable = receivable.filter(a => a.status === 'overdue').reduce((s, a) => s + Number(a.value), 0);
+    const receivable = accountTotals(accounts.filter((a) => a.type === 'receivable'));
+    const payable = accountTotals(accounts.filter((a) => a.type === 'payable'));
 
     res.json({
-      totalReceivable,
-      totalPayable,
-      receivedAmount,
-      paidAmount,
-      pendingReceivable,
-      pendingPayable,
-      overdueReceivable,
-      cashFlow: receivedAmount - paidAmount,
-      balance: totalReceivable - totalPayable
+      totalReceivable: receivable.total,
+      totalPayable: payable.total,
+      receivedAmount: receivable.paid,
+      paidAmount: payable.paid,
+      pendingReceivable: receivable.pending,
+      pendingPayable: payable.pending + payable.overdue,
+      overdueReceivable: receivable.overdue,
+      cashFlow: receivable.paid - payable.paid,
+      balance: receivable.total - payable.total,
     });
   } catch (err) {
     res.status(500).json({ error: 'Erro ao obter resumo financeiro', details: err.message });
@@ -143,62 +113,21 @@ router.get('/tab-summary', requireScope('private', 'clinic'), async (req, res) =
     const ownership = accountScopeWhere(req.access);
     if (!ownership) return res.status(403).json({ error: 'Sem permissão para este escopo' });
     const scopedReceivable = { ...ownership, type: 'receivable' };
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = now.getMonth();
-
-    const periods = {
-      this_month: { gte: new Date(y, m, 1), lte: new Date(y, m + 1, 0, 23, 59, 59) },
-      next_month: { gte: new Date(y, m + 1, 1), lte: new Date(y, m + 2, 0, 23, 59, 59) },
-      last_month: { gte: new Date(y, m - 1, 1), lte: new Date(y, m, 0, 23, 59, 59) },
+    const filters = {
+      this_month: { ...accountStatusWhere(), dueDate: monthRange(today()) },
+      next_month: { ...accountStatusWhere(), dueDate: monthRange(today(), 1) },
+      last_month: { ...accountStatusWhere(), dueDate: monthRange(today(), -1) },
+      open: accountStatusWhere('open'),
+      overdue: accountStatusWhere('overdue'),
+      all: accountStatusWhere(),
     };
-
     const results = {};
-
-    // For each period
-    for (const [key, range] of Object.entries(periods)) {
+    await Promise.all(Object.entries(filters).map(async ([key, filter]) => {
       const summary = await prisma.account.aggregate({
-        where: {
-          ...scopedReceivable,
-          dueDate: range
-        },
-        _count: { id: true },
-        _sum: { value: true }
+        where: { ...scopedReceivable, ...filter }, _count: { id: true }, _sum: { value: true },
       });
       results[key] = { count: summary._count.id, total: Number(summary._sum.value || 0) };
-    }
-
-    // For 'open' (pending + overdue)
-    const openSummary = await prisma.account.aggregate({
-      where: {
-        ...scopedReceivable,
-        status: { in: ['pending', 'overdue'] }
-      },
-      _count: { id: true },
-      _sum: { value: true }
-    });
-    results['open'] = { count: openSummary._count.id, total: Number(openSummary._sum.value || 0) };
-
-    // For 'overdue'
-    const overdueSummary = await prisma.account.aggregate({
-      where: {
-        ...scopedReceivable,
-        status: 'overdue'
-      },
-      _count: { id: true },
-      _sum: { value: true }
-    });
-    results['overdue'] = { count: overdueSummary._count.id, total: Number(overdueSummary._sum.value || 0) };
-
-    // For 'all'
-    const allSummary = await prisma.account.aggregate({
-      where: {
-        ...scopedReceivable
-      },
-      _count: { id: true },
-      _sum: { value: true }
-    });
-    results['all'] = { count: allSummary._count.id, total: Number(allSummary._sum.value || 0) };
+    }));
 
     res.json(results);
   } catch (err) {
@@ -232,14 +161,14 @@ router.get('/patient/:patientId/financial', requireScope('private', 'clinic'), a
     const sessions = await prisma.appointment.findMany({
       where: sessionWhere,
       orderBy: { date: 'desc' },
-      select: { id: true, date: true, time: true, duration: true, value: true, type: true, status: true }
+      select: { id: true, date: true, time: true, duration: true, value: true, type: true, status: true, accountId: true }
     });
 
     // All accounts (receivable) for this patient
-    const accounts = await prisma.account.findMany({
-      where: { ...ownership, patientId, type: 'receivable' },
+    const accounts = (await prisma.account.findMany({
+      where: { ...ownership, patientId, type: 'receivable', ...accountStatusWhere() },
       orderBy: { dueDate: 'desc' },
-    });
+    })).map(presentAccount);
 
     const sessionValueDefault = patient.sessionValue ? Number(patient.sessionValue) : 0;
 
@@ -249,22 +178,12 @@ router.get('/patient/:patientId/financial', requireScope('private', 'clinic'), a
       ? (patient.monthlyValue ? Number(patient.monthlyValue) : 0)
       : sessions.reduce((sum, s) => sum + sessionBillingValue(s, patient), 0);
 
-    const totalCharged = accounts.reduce((s, a) => s + Number(a.value), 0);
-    const totalPaid = accounts.filter(a => a.status === 'paid').reduce((s, a) => s + Number(a.value), 0);
-    const totalPending = accounts.filter(a => a.status === 'pending').reduce((s, a) => s + Number(a.value), 0);
-    const totalOverdue = accounts.filter(a => a.status === 'overdue').reduce((s, a) => s + Number(a.value), 0);
+    const { total: totalCharged, paid: totalPaid, pending: totalPending, overdue: totalOverdue } = accountTotals(accounts);
 
-    // Identify which sessions are already billed (single or grouped charges)
-    const billedSessionIds = new Set();
-    accounts.forEach(a => {
-      appointmentIdsFromNotes(a.notes).forEach(id => billedSessionIds.add(id));
-      sessionIdsFromNotes(a.notes).forEach(id => billedSessionIds.add(id));
-    });
-
-    const sessionsWithBilling = sessions.map(s => ({
+    const sessionsWithBilling = sessions.map(({ accountId, ...s }) => ({
       ...s,
       value: sessionBillingValue(s, patient),
-      billed: billedSessionIds.has(s.id),
+      billed: Boolean(accountId),
     }));
 
     const unbilledTotal = sessionsWithBilling.filter(s => !s.billed)
@@ -315,21 +234,17 @@ router.post('/bulk-pay', async (req, res) => {
     const scopeWhere = manageWhere(req.access);
     if (!scopeWhere) return res.status(403).json({ error: 'Sem permissão para esta ação' });
     const accessible = await prisma.account.findMany({
-      where: { id: { in: ids }, ...scopeWhere },
+      where: { id: { in: ids }, ...scopeWhere, ...accountStatusWhere('open') },
       select: { id: true },
     });
-    if (!accessible.length) return res.status(404).json({ error: 'Contas não encontradas' });
+    if (!accessible.length) return res.status(404).json({ error: 'Nenhuma conta em aberto foi encontrada' });
     const date = paidAt ? new Date(paidAt) : new Date();
     const accessibleIds = accessible.map((a) => a.id);
     const result = await prisma.account.updateMany({
       where: { id: { in: accessibleIds } },
       data: { status: 'paid', paidAt: date, ...(paymentMethod ? { paymentMethod } : {}) }
     });
-    const paidAccounts = await prisma.account.findMany({
-      where: { id: { in: accessibleIds } },
-      select: { type: true, notes: true },
-    });
-    for (const account of paidAccounts) await syncAppointmentPaymentStatus(account, prisma);
+    await syncAppointmentPaymentStatus(accessibleIds, true);
     await logAudit(req, 'account.bulk_paid', 'Account', null, { count: result.count });
     res.json({ message: 'Pagamentos registrados', count: result.count });
   } catch (err) {
@@ -445,22 +360,24 @@ router.put('/:id', async (req, res) => {
     if (description !== undefined) data.description = description;
     if (value !== undefined) data.value = parseFloat(value);
     if (dueDate !== undefined) data.dueDate = new Date(dueDate);
-    if (status !== undefined) data.status = status;
+    // "Vencida" é calculada pelo vencimento, não gravada.
+    if (status !== undefined) data.status = status === 'overdue' ? 'pending' : status;
     if (category !== undefined) data.category = category;
     if (paymentMethod !== undefined) data.paymentMethod = paymentMethod;
     if (notes !== undefined) data.notes = notes;
     if (paidAt !== undefined) data.paidAt = paidAt ? new Date(paidAt) : null;
-    if (status === 'paid' && !data.paidAt) data.paidAt = new Date();
+    if (data.status === 'paid' && !data.paidAt) data.paidAt = existing.paidAt || new Date();
+    if (data.status && data.status !== 'paid') data.paidAt = null;
 
     const account = await prisma.account.update({
       where: { id: req.params.id },
       data,
       include: { patient: { select: { id: true, name: true } } }
     });
-    if (status !== undefined) await syncAppointmentPaymentStatus(account, prisma);
+    if (status !== undefined) await syncAppointmentPaymentStatus(account.id, account.status === 'paid');
     await logAudit(req, 'account.updated', 'Account', account.id, { scope: account.scope, status: account.status });
 
-    res.json(account);
+    res.json(presentAccount(account));
   } catch (err) {
     res.status(500).json({ error: 'Erro ao atualizar conta', details: err.message });
   }
@@ -473,9 +390,10 @@ router.delete('/:id', async (req, res) => {
     if (!existing || !tenant.canManageAccount(req.access, existing)) {
       return res.status(404).json({ error: 'Conta não encontrada' });
     }
-    await prisma.account.deleteMany({
-      where: { id: req.params.id }
-    });
+    await syncAppointmentPaymentStatus(existing.id, false);
+    // Mensalidade fica como cancelada: se fosse apagada, o sistema a criaria de novo.
+    if (existing.referenceMonth) await prisma.account.update({ where: { id: existing.id }, data: { status: 'cancelled', paidAt: null } });
+    else await prisma.account.delete({ where: { id: existing.id } });
     await logAudit(req, 'account.deleted', 'Account', existing.id, { scope: existing.scope });
     res.json({ message: 'Conta removida' });
   } catch (err) {

@@ -58,6 +58,9 @@ const categories = [
   "Salário", "Impostos", "Manutenção", "Outros"
 ];
 
+/** Datas do banco são só o dia: sem fixar o fuso, no Brasil apareceria o dia anterior. */
+const fmtDay = (date: string) => new Date(date).toLocaleDateString("pt-BR", { timeZone: "UTC" });
+
 export default function FinanceiroCompleto() {
   const qc = useQueryClient();
   const now = new Date();
@@ -76,9 +79,6 @@ export default function FinanceiroCompleto() {
   });
   const [importOpen, setImportOpen] = useState(false);
   const [importBankName, setImportBankName] = useState("");
-  const [dateFilterStart, setDateFilterStart] = useState("");
-  const [dateFilterEnd, setDateFilterEnd] = useState("");
-  const [showDateFilter, setShowDateFilter] = useState(false);
   const [statusTabFilter, setStatusTabFilter] = useState<string>("all");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -117,12 +117,14 @@ export default function FinanceiroCompleto() {
     enabled: !!selectedPatientId && invoiceOpen,
   });
 
+  const refreshFinance = () => ["accounts", "accounts-summary", "monthly-report", "patient-financial-detail", "financial", "dashboard"]
+    .forEach((key) => qc.invalidateQueries({ queryKey: [key] }));
+
   const saveMutation = useMutation({
     mutationFn: (data: Partial<Account>) =>
       editId ? accountsApi.update(editId, data) : accountsApi.create(data),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["accounts"] });
-      qc.invalidateQueries({ queryKey: ["monthly-report"] });
+      refreshFinance();
       toast({ title: editId ? "Conta atualizada!" : "Conta criada!" });
       closeDialog();
     },
@@ -132,8 +134,7 @@ export default function FinanceiroCompleto() {
   const deleteMutation = useMutation({
     mutationFn: (id: string) => accountsApi.delete(id),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["accounts"] });
-      qc.invalidateQueries({ queryKey: ["monthly-report"] });
+      refreshFinance();
       toast({ title: "Conta removida" });
     },
   });
@@ -141,8 +142,7 @@ export default function FinanceiroCompleto() {
   const markPaid = useMutation({
     mutationFn: (id: string) => accountsApi.update(id, { status: "paid" }),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["accounts"] });
-      qc.invalidateQueries({ queryKey: ["monthly-report"] });
+      refreshFinance();
       toast({ title: "Baixa realizada!" });
     },
   });
@@ -155,8 +155,7 @@ export default function FinanceiroCompleto() {
       dueDate: invoiceDueDate,
     }),
     onSuccess: (data) => {
-      qc.invalidateQueries({ queryKey: ["accounts"] });
-      qc.invalidateQueries({ queryKey: ["monthly-report"] });
+      refreshFinance();
       qc.invalidateQueries({ queryKey: ["patient-sessions"] });
       toast({ title: `Fatura gerada: ${fmt(data.totalValue)} (${data.sessions.length} sessões)` });
       setInvoiceOpen(false);
@@ -199,8 +198,7 @@ export default function FinanceiroCompleto() {
       return importApi.csv({ rows, bankName: importBankName });
     },
     onSuccess: (data: any) => {
-      qc.invalidateQueries({ queryKey: ["accounts"] });
-      qc.invalidateQueries({ queryKey: ["monthly-report"] });
+      refreshFinance();
       toast({ 
         title: "Importação concluída!",
         description: `${data.imported} transações importadas${data.balance != null ? `. Saldo: R$ ${data.balance.toFixed(2)}` : ''}`,
@@ -294,9 +292,8 @@ export default function FinanceiroCompleto() {
     ];
 
     (invoiceData.sessions || []).forEach((s: any, i: number) => {
-      const dt = new Date(s.date);
       lines.push(
-        `${i + 1}. ${dt.toLocaleDateString("pt-BR")} às ${dt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} - ${s.type === "couple" ? "Casal" : "Individual"} (${s.duration || 50}min) - ${fmt(s.value)}`
+        `${i + 1}. ${fmtDay(s.date)}${s.time ? ` às ${s.time}` : ""} - ${s.type === "couple" ? "Casal" : "Individual"} (${s.duration || 50}min) - ${fmt(s.value)}`
       );
     });
 
@@ -353,8 +350,7 @@ export default function FinanceiroCompleto() {
       lines.push(`\n${p.patientName} (${p.billingMode === "monthly" ? "Mensal" : "Por Sessão"})`);
       lines.push(`  Sessões: ${p.sessions?.length || 0} | Total: ${fmt(p.totalValue)}`);
       (p.sessions || []).forEach((s: any, i: number) => {
-        const dt = new Date(s.date);
-        lines.push(`    ${i + 1}. ${dt.toLocaleDateString("pt-BR")} ${dt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} - ${fmt(s.value)}`);
+        lines.push(`    ${i + 1}. ${fmtDay(s.date)} - ${fmt(s.value)}`);
       });
     });
 
@@ -366,7 +362,7 @@ export default function FinanceiroCompleto() {
       (report.accounts || []).forEach((a: any) => {
         const statusLabel = a.status === "paid" ? "✓ Pago" : a.status === "overdue" ? "⚠ Vencido" : "○ Pendente";
         const typeLabel = a.type === "receivable" ? "Receita" : "Despesa";
-        lines.push(`  ${typeLabel} | ${a.description} | ${fmt(a.value)} | ${statusLabel} | ${a.dueDate ? new Date(a.dueDate).toLocaleDateString("pt-BR") : "-"}`);
+        lines.push(`  ${typeLabel} | ${a.description} | ${fmt(a.value)} | ${statusLabel} | ${a.dueDate ? fmtDay(a.dueDate) : "-"}`);
       });
     }
 
@@ -389,7 +385,7 @@ export default function FinanceiroCompleto() {
 
     // Agrupar contas por data
     const grouped = (report.accounts as any[]).reduce((acc, curr) => {
-      const date = format(new Date(curr.dueDate || new Date()), "dd/MM", { locale: ptBR });
+      const date = fmtDay(curr.dueDate).slice(0, 5);
       if (!acc[date]) acc[date] = { name: date, receita: 0, despesa: 0 };
       
       if (curr.type === "receivable") {
@@ -459,9 +455,6 @@ export default function FinanceiroCompleto() {
           <p className="text-muted-foreground mt-1">Receitas, despesas, faturas e fluxo de caixa</p>
         </div>
         <div className="flex gap-2 flex-wrap">
-          <Button variant="outline" size="sm" onClick={() => setShowDateFilter(!showDateFilter)}>
-            <Filter className="w-4 h-4 mr-2" />Filtros
-          </Button>
           <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
             <Upload className="w-4 h-4 mr-2" />Importar
           </Button>
@@ -480,29 +473,6 @@ export default function FinanceiroCompleto() {
           </Button>
         </div>
       </div>
-
-      {/* Date Range Filter */}
-      {showDateFilter && (
-        <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} className="overflow-hidden">
-          <Card className="border-primary/20">
-            <CardContent className="pt-4 pb-3">
-              <div className="flex items-end gap-4 flex-wrap">
-                <div>
-                  <Label className="text-xs text-muted-foreground">Data Inicial</Label>
-                  <Input type="date" value={dateFilterStart} onChange={e => setDateFilterStart(e.target.value)} className="w-40" />
-                </div>
-                <div>
-                  <Label className="text-xs text-muted-foreground">Data Final</Label>
-                  <Input type="date" value={dateFilterEnd} onChange={e => setDateFilterEnd(e.target.value)} className="w-40" />
-                </div>
-                <Button size="sm" variant="outline" onClick={() => { setDateFilterStart(""); setDateFilterEnd(""); }}>
-                  Limpar
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-        </motion.div>
-      )}
 
       {/* Month Navigator */}
       <div className="flex items-center justify-center gap-4">
@@ -691,7 +661,7 @@ export default function FinanceiroCompleto() {
                                 <div className="min-w-0">
                                   <p className="text-xs font-medium text-foreground truncate">{acc.description}</p>
                                   <p className="text-[10px] text-muted-foreground">
-                                    {acc.dueDate ? format(new Date(acc.dueDate), "dd/MM") : "—"}
+                                    {acc.dueDate ? fmtDay(acc.dueDate).slice(0, 5) : "—"}
                                   </p>
                                 </div>
                               </div>
@@ -879,7 +849,7 @@ export default function FinanceiroCompleto() {
                           <td className="px-5 py-3.5 text-sm font-medium text-foreground">{acc.description}</td>
                           <td className="px-5 py-3.5 text-sm text-muted-foreground">{acc.patient?.name || "—"}</td>
                           <td className="px-5 py-3.5 text-sm text-muted-foreground">
-                            {acc.dueDate ? new Date(acc.dueDate).toLocaleDateString("pt-BR") : "—"}
+                            {acc.dueDate ? fmtDay(acc.dueDate) : "—"}
                           </td>
                           <td className="px-5 py-3.5 text-sm font-semibold text-foreground">{fmt(acc.value)}</td>
                           <td className="px-5 py-3.5 text-sm text-muted-foreground">{acc.category || "—"}</td>
@@ -892,7 +862,7 @@ export default function FinanceiroCompleto() {
                                 <button className="p-1 rounded hover:bg-muted"><MoreHorizontal className="w-4 h-4 text-muted-foreground" /></button>
                               </DropdownMenuTrigger>
                               <DropdownMenuContent align="end">
-                                {acc.status === "pending" && (
+                                {(acc.status === "pending" || acc.status === "overdue") && (
                                   <DropdownMenuItem onClick={() => markPaid.mutate(acc.id)}>
                                     <CheckCircle className="w-4 h-4 mr-2" />Dar Baixa
                                   </DropdownMenuItem>
@@ -948,11 +918,10 @@ export default function FinanceiroCompleto() {
                       </div>
                       <div className="space-y-1">
                         {(p.sessions || []).map((s: any, i: number) => {
-                          const dt = new Date(s.date);
                           return (
                             <div key={s.id || i} className="flex items-center justify-between text-xs py-1 border-b border-border/50 last:border-0">
                               <span className="text-muted-foreground">
-                                {dt.toLocaleDateString("pt-BR")} {dt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
+                                {fmtDay(s.date)}
                               </span>
                               <span className="font-medium text-foreground">{fmt(s.value)}</span>
                             </div>
@@ -1126,7 +1095,6 @@ export default function FinanceiroCompleto() {
                   ) : (
                     <div className="space-y-1 max-h-[300px] overflow-y-auto border border-border rounded-lg">
                       {patientSessions.map((s: any) => {
-                        const dt = new Date(s.date);
                         const val = s.patient?.sessionValue ? Number(s.patient.sessionValue) : (s.value ? Number(s.value) : 0);
                         const checked = selectedSessions.includes(s.id);
                         return (
@@ -1143,7 +1111,7 @@ export default function FinanceiroCompleto() {
                             <div className="flex-1 flex items-center justify-between">
                               <div>
                                 <p className="text-sm font-medium text-foreground">
-                                  {dt.toLocaleDateString("pt-BR")} às {dt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
+                                  {fmtDay(s.date)}{s.time ? ` às ${s.time}` : ""}
                                 </p>
                                 <p className="text-xs text-muted-foreground">
                                   {s.type === "couple" ? "Casal" : "Individual"} • {s.duration || 50}min

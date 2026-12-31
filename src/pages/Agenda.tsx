@@ -302,7 +302,7 @@ export default function Agenda() {
   const invalidateBilling = () => {
     qc.invalidateQueries({ queryKey: ["appointments"] });
     qc.invalidateQueries({ queryKey: ["accounts"] });
-    qc.invalidateQueries({ queryKey: ["financeiro"] });
+    ["accounts-summary", "monthly-report", "financial", "dashboard", "patient-financial-detail"].forEach((key) => qc.invalidateQueries({ queryKey: [key] }));
     qc.invalidateQueries({ queryKey: ["patients"] });
   };
 

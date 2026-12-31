@@ -61,8 +61,8 @@ export default function Dashboard() {
           <>
             <StatCard icon={Calendar} label="Consultas Hoje" value={String(todayCount)} change={todayCount > 0 ? `${todayCount} agendada(s)` : "Nenhuma"} changeType={todayCount > 0 ? "positive" : "neutral"} />
             <StatCard icon={Users} label="Total Pacientes" value={String(totalPatients)} change={totalPatients > 0 ? "Ativos" : "Nenhum cadastrado"} changeType={totalPatients > 0 ? "positive" : "neutral"} />
-            <StatCard icon={DollarSign} label="Faturamento Mensal" value={`R$ ${(monthlyRevenue / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`} change={monthlyRevenue > 0 ? "Este mês" : "Sem faturamento"} changeType={monthlyRevenue > 0 ? "positive" : "neutral"} />
-            <StatCard icon={Clock} label="Pagamentos Pendentes" value={`R$ ${(pendingPayments / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`} change={pendingPayments > 0 ? "Pendente(s)" : "Nenhum pendente"} changeType={pendingPayments > 0 ? "negative" : "neutral"} />
+            <StatCard icon={DollarSign} label="Recebido no mês" value={`R$ ${monthlyRevenue.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`} change={monthlyRevenue > 0 ? "Este mês" : "Nada recebido ainda"} changeType={monthlyRevenue > 0 ? "positive" : "neutral"} />
+            <StatCard icon={Clock} label="A receber" value={`R$ ${pendingPayments.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`} change={pendingPayments > 0 ? "Pendente(s)" : "Nenhum pendente"} changeType={pendingPayments > 0 ? "negative" : "neutral"} />
           </>
         )}
       </div>

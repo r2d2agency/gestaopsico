@@ -7,6 +7,8 @@ const { canAccessPatient, resolveProfessionalId } = require('../services/accessS
 const tenant = require('../tenant');
 const { logAudit } = require('../services/auditService');
 
+const { generateMonthlyCharges } = require('../services/billingService');
+
 const router = express.Router();
 const prisma = require('../db');
 
@@ -312,6 +314,7 @@ router.post('/', requireScope('private', 'clinic'), async (req, res) => {
     if (!data.name) return res.status(400).json({ error: 'Nome é obrigatório' });
     if (data.cpf && !isValidCPF(data.cpf)) return res.status(400).json({ error: 'CPF inválido' });
     const patient = await prisma.patient.create({ data });
+    await chargeMonthly(patient);
     await logAudit(req, 'patient.created', 'Patient', patient.id, { scope: patient.scope, professionalId: patient.professionalId });
     res.status(201).json(mapPatient(patient, req.access));
   } catch (err) {
@@ -321,6 +324,12 @@ router.post('/', requireScope('private', 'clinic'), async (req, res) => {
     res.status(500).json({ error: 'Erro ao criar paciente', details: err.message });
   }
 });
+
+/** Paciente mensal já recebe a mensalidade do mês ao ser salvo. Uma falha aqui não impede o cadastro. */
+async function chargeMonthly(patient) {
+  if (patient.billingMode !== 'monthly') return;
+  await generateMonthlyCharges({ patientId: patient.id }).catch((err) => console.error('Erro ao gerar mensalidade:', err.message));
+}
 
 // PUT /api/pacientes/:id
 router.put('/:id', async (req, res) => {
@@ -334,6 +343,7 @@ router.put('/:id', async (req, res) => {
       data.professionalId = professionalId;
     }
     const updated = await prisma.patient.update({ where: { id: existing.id }, data });
+    await chargeMonthly(updated);
     await logAudit(req, 'patient.updated', 'Patient', existing.id, { scope: existing.scope });
     res.json(mapPatient(updated, req.access));
   } catch (err) {

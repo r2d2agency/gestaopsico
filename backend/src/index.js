@@ -37,6 +37,7 @@ const clinicRoutes = require('./routes/clinic');
 const payoutsRoutes = require('./routes/payouts');
 const auditRoutes = require('./routes/audit');
 
+const { generateMonthlyCharges } = require('./services/billingService');
 const prisma = require('./db');
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -110,6 +111,18 @@ app.use('/api/clinic', clinicRoutes);
 app.use('/api/payouts', payoutsRoutes);
 app.use('/api/audit', auditRoutes);
 
+// Mensalidades do mês: ao iniciar e a cada hora. Repetir não duplica.
+async function runMonthlyCharges() {
+  try {
+    const created = await generateMonthlyCharges();
+    if (created) console.log(`Mensalidades geradas: ${created}`);
+  } catch (err) {
+    console.error('Erro ao gerar mensalidades:', err.message);
+  }
+}
+
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`🚀 Psico Gleego API rodando na porta ${PORT}`);
+  runMonthlyCharges();
+  setInterval(runMonthlyCharges, 60 * 60 * 1000).unref();
 });

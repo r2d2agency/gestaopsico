@@ -18,7 +18,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Progress } from "@/components/ui/progress";
 import { usePatients } from "@/hooks/usePatients";
 import { useAppointments } from "@/hooks/useAppointments";
-import { useFinancialList, useFinancialSummary } from "@/hooks/useFinancial";
+import { useFinancialList } from "@/hooks/useFinancial";
 import { useDashboardSummary } from "@/hooks/useDashboard";
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
@@ -84,13 +84,12 @@ export default function Relatorios() {
     startDate: activeRange.start, 
     endDate: activeRange.end 
   });
-  const { data: summary, isLoading: loadingSummary } = useFinancialSummary();
   const { data: dashSummary, isLoading: loadingDash } = useDashboardSummary();
 
-  const isLoading = loadingPatients || loadingAppts || loadingPayments || loadingSummary || loadingDash;
+  const isLoading = loadingPatients || loadingAppts || loadingPayments || loadingDash;
 
   const fmt = (v: number) =>
-    (v / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+    v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
   // ── Derived metrics ──
   const metrics = useMemo(() => {
@@ -164,7 +163,7 @@ export default function Relatorios() {
       revenueByMethod[method] = (revenueByMethod[method] || 0) + p.value;
     });
     const methodLabels: Record<string, string> = {
-      pix: "Pix", card: "Cartão", cash: "Dinheiro", insurance: "Convênio", outros: "Outros",
+      pix: "Pix", card: "Cartão", cash: "Dinheiro", transfer: "Transferência", insurance: "Convênio", outros: "Outros",
     };
     const revenueByMethodData = Object.entries(revenueByMethod).map(([k, v]) => ({
       name: methodLabels[k] || k,
@@ -198,7 +197,7 @@ export default function Relatorios() {
     });
     const monthlyData = MONTHS.map((name, i) => ({
       name,
-      receita: (monthlyRevenue[i] || 0) / 100,
+      receita: monthlyRevenue[i] || 0,
       consultas: monthlyCount[i] || 0,
     }));
 
@@ -223,7 +222,7 @@ export default function Relatorios() {
       const pname = a.patient?.name || "Sem nome";
       if (!sessionsByPatient[pid]) sessionsByPatient[pid] = { name: pname, count: 0, revenue: 0 };
       sessionsByPatient[pid].count += 1;
-      if (a.status === "completed") sessionsByPatient[pid].revenue += a.value || 0;
+      if (a.status === "completed") sessionsByPatient[pid].revenue += Number(a.value || 0);
     });
     const topPatients = Object.values(sessionsByPatient)
       .sort((a, b) => b.count - a.count)
@@ -688,7 +687,7 @@ function generateForecast(monthlyData: { name: string; receita: number }[], avgR
   return monthlyData.map((d, i) => ({
     ...d,
     real: i <= currentMonth ? d.receita : undefined,
-    projecao: i > currentMonth ? avgRevenue / 100 : undefined,
+    projecao: i > currentMonth ? avgRevenue : undefined,
   }));
 }
 
