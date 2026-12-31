@@ -118,12 +118,15 @@ model MessageSetting {
   organization      Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   accessId          String?       @map("access_id") @db.Uuid
   access            GleegoAccess? @relation(fields: [accessId], references: [id], onDelete: SetNull)
+  /// Chave Pix da clínica, usada no texto das cobranças.
+  pixKey            String?       @map("pix_key") @db.VarChar(140)
   updatedAt         DateTime      @default(now()) @updatedAt @map("updated_at")
 
   @@map("message_settings")
 }
 
-/// Mensagem automática antes da consulta. kind: reminder (aviso) ou confirm (pede confirmação).
+/// Mensagem automática. kind: reminder (aviso da consulta), confirm (pede confirmação) ou
+/// charge (cobrança; hours_before conta a partir do vencimento e fica negativo depois dele).
 model MessageAutomation {
   id             String       @id @default(uuid()) @db.Uuid
   organizationId String       @map("organization_id") @db.Uuid

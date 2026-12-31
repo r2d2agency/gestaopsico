@@ -7,10 +7,10 @@ const { loadAccess, requireCapability } = require('../middleware/access');
 const { hasPermission } = require('../permissions');
 const { canAccessPatient } = require('../services/accessService');
 const { logAudit } = require('../services/auditService');
-const { GleegoError, bookingRules, parseDay, phoneKey } = require('../services/gleegoService');
+const { GleegoError, parseDay, phoneKey } = require('../services/gleegoService');
 const {
-  AUTOMATION_HOURS, AUTOMATION_KINDS, MAX_AUTOMATIONS, PATIENT_VARS, REMINDER_VARS,
-  patientVars, plannedMessages, render, toInstant, validateText,
+  AUTOMATION_HOURS, AUTOMATION_KINDS, CHARGE_HOURS, CHARGE_VARS, MAX_AUTOMATIONS, PATIENT_VARS, REMINDER_VARS,
+  loadMessageClinic, patientVars, plannedCharges, plannedMessages, render, toInstant, validateText,
 } = require('../services/messageService');
 
 const router = express.Router();
@@ -33,21 +33,11 @@ const handle = (fn) => async (req, res) => {
 
 const isId = (value) => /^[0-9a-f-]{36}$/i.test(String(value || ''));
 
-async function loadClinic(req) {
-  const { organizationId } = req.access;
-  const organization = await prisma.organization.findUnique({
-    where: { id: organizationId },
-    select: { name: true, settings: true, messageSetting: { include: { access: true } } },
-  });
-  const settings = organization.messageSetting;
-  return {
-    organizationId,
-    settings,
-    sender: settings?.access && !settings.access.revokedAt ? settings.access : null,
-    timezone: bookingRules(organization.settings).timezone,
-    clinic: organization.settings?.businessName || organization.name,
-  };
-}
+const loadClinic = (req) => loadMessageClinic(prisma, req.access.organizationId);
+
+/** Quem vê o financeiro da clínica inteira. Os demais só veem as cobranças que enviaram. */
+const seesCharges = (req) => tenant.isOrgWide(req.access, 'finance');
+const chargeFilter = (req) => (seesCharges(req) ? {} : { OR: [{ kind: { not: 'charge' } }, { createdBy: req.access.userId }] });
 
 async function requirePatient(req, id) {
   const patient = isId(id) && await canAccessPatient(req.access, id, 'patient:manage')
@@ -66,9 +56,10 @@ router.get('/', handle(async (req, res) => {
   const now = new Date();
 
   const automations = await prisma.messageAutomation.findMany({ where: { organizationId }, orderBy: { hoursBefore: 'desc' } });
-  const [messages, optedOut, senders, planned] = await Promise.all([
+  const until = new Date(now.getTime() + UPCOMING_DAYS * 86400000);
+  const [messages, optedOut, senders, reminders, charges] = await Promise.all([
     prisma.outboundMessage.findMany({
-      where: { organizationId, patient }, orderBy: { sendAt: 'desc' }, take: 200,
+      where: { organizationId, patient, ...chargeFilter(req) }, orderBy: { sendAt: 'desc' }, take: 200,
       include: { patient: { select: { id: true, name: true } } },
     }),
     prisma.patient.findMany({ where: { AND: [patient, { messagesOptOut: true }] }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
@@ -77,11 +68,13 @@ router.get('/', handle(async (req, res) => {
       : [],
     sender
       ? plannedMessages(prisma, {
-        ...clinic, automations, now, until: new Date(now.getTime() + UPCOMING_DAYS * 86400000),
+        ...clinic, automations, now, until,
         professionalIds: sender.professionalIds.filter((id) => wide || id === req.access.userId),
       })
       : [],
+    sender && seesCharges(req) ? plannedCharges(prisma, { ...clinic, automations, now, until }) : [],
   ]);
+  const planned = [...reminders, ...charges];
   const handled = planned.length
     ? new Set((await prisma.outboundMessage.findMany({
       where: { organizationId, reminderKey: { in: planned.map((r) => r.key) } }, select: { reminderKey: true },
@@ -91,6 +84,7 @@ router.get('/', handle(async (req, res) => {
   res.json({
     timezone: clinic.timezone,
     canConfigure,
+    pixKey: clinic.pix,
     senders,
     sender: sender && { id: sender.id, name: sender.name, lastUsedAt: sender.lastUsedAt },
     automations: automations.map((a) => ({
@@ -112,7 +106,7 @@ router.get('/', handle(async (req, res) => {
   });
 }));
 
-// PUT /configuracao - agente que envia (só o dono)
+// PUT /configuracao - agente que envia e chave Pix das cobranças (só o dono)
 router.put('/configuracao', requireCapability('clinic:manage'), handle(async (req, res) => {
   const { organizationId } = req.access;
   const { accessId } = req.body || {};
@@ -120,18 +114,30 @@ router.put('/configuracao', requireCapability('clinic:manage'), handle(async (re
     where: { id: accessId, organizationId, kind: 'agent', revokedAt: null }, select: { id: true },
   });
   if (!access) throw new GleegoError(400, 'AGENTE', 'Escolha o agente que vai enviar as mensagens');
-  await prisma.messageSetting.upsert({
-    where: { organizationId }, create: { organizationId, accessId: access.id }, update: { accessId: access.id },
-  });
-  await logAudit(req, 'mensagens.configuradas', 'MessageSetting', organizationId, { accessId: access.id });
+  const data = { accessId: access.id };
+  if (req.body.pixKey !== undefined) {
+    data.pixKey = String(req.body.pixKey || '').trim() || null;
+    if (data.pixKey && (data.pixKey.length > 140 || /[\r\n{}]/.test(data.pixKey))) throw new GleegoError(400, 'PIX', 'Chave Pix inválida');
+    if (!data.pixKey) {
+      const charges = await prisma.messageAutomation.findMany({ where: { organizationId, kind: 'charge' } });
+      if (charges.some((a) => a.text.includes('{pix}'))) throw new GleegoError(400, 'PIX', 'Uma automação de cobrança usa a chave Pix. Tire o campo {pix} do texto dela antes');
+    }
+  }
+  await prisma.messageSetting.upsert({ where: { organizationId }, create: { organizationId, ...data }, update: data });
+  await logAudit(req, 'mensagens.configuradas', 'MessageSetting', organizationId, { accessId: access.id, pixAlterado: data.pixKey !== undefined });
   res.json({ ok: true });
 }));
 
-function automationInput(body) {
-  const { kind, hoursBefore, text } = body || {};
+async function automationInput(req) {
+  const { kind, hoursBefore, text } = req.body || {};
   if (!AUTOMATION_KINDS.includes(kind)) throw new GleegoError(400, 'TIPO', 'Tipo de automação inválido');
-  if (!AUTOMATION_HOURS.includes(hoursBefore)) throw new GleegoError(400, 'HORAS', 'Antecedência inválida');
-  return { kind, hoursBefore, text: validateText(text, REMINDER_VARS) };
+  const charge = kind === 'charge';
+  if (!(charge ? CHARGE_HOURS : AUTOMATION_HOURS).includes(hoursBefore)) throw new GleegoError(400, 'HORAS', 'Antecedência inválida');
+  const input = { kind, hoursBefore, text: validateText(text, charge ? CHARGE_VARS : REMINDER_VARS) };
+  if (charge && input.text.includes('{pix}') && !(await loadClinic(req)).pix) {
+    throw new GleegoError(400, 'PIX', 'Cadastre a chave Pix na aba Configurar ou tire o campo {pix} do texto');
+  }
+  return input;
 }
 
 async function requireAutomation(req) {
@@ -142,10 +148,10 @@ async function requireAutomation(req) {
   return automation;
 }
 
-// Automações de mensagem antes da consulta (só o dono)
+// Automações de consulta e de cobrança (só o dono)
 router.post('/automacoes', requireCapability('clinic:manage'), handle(async (req, res) => {
   const { organizationId } = req.access;
-  const input = automationInput(req.body);
+  const input = await automationInput(req);
   if (await prisma.messageAutomation.count({ where: { organizationId } }) >= MAX_AUTOMATIONS) {
     throw new GleegoError(400, 'LIMITE', `A clínica pode ter até ${MAX_AUTOMATIONS} automações`);
   }
@@ -158,9 +164,9 @@ router.post('/automacoes', requireCapability('clinic:manage'), handle(async (req
 
 router.put('/automacoes/:id', requireCapability('clinic:manage'), handle(async (req, res) => {
   const existing = await requireAutomation(req);
-  const input = automationInput(req.body);
-  // Mudar a antecedência conta como ligar agora, para não disparar o que já venceu.
-  const keeps = existing.enabledAt && existing.hoursBefore === input.hoursBefore;
+  const input = await automationInput(req);
+  // Mudar o tipo ou a antecedência conta como ligar agora, para não disparar o que já venceu.
+  const keeps = existing.enabledAt && existing.kind === input.kind && existing.hoursBefore === input.hoursBefore;
   const enabledAt = req.body.enabled === true ? (keeps ? existing.enabledAt : new Date()) : null;
   await prisma.messageAutomation.update({ where: { id: existing.id }, data: { ...input, enabledAt } });
   await logAudit(req, 'mensagens.automacao_alterada', 'MessageAutomation', existing.id, {
@@ -198,9 +204,30 @@ router.post('/', handle(async (req, res) => {
   res.status(201).json({ id: message.id });
 }));
 
+/** Não envia uma cobrança prevista. Chave: charge:paciente:vencimento:automação. */
+async function skipCharge(req, res, key) {
+  const { organizationId, userId } = req.access;
+  const [, patientId, dueDay, automationId, extra] = key.split(':');
+  const automation = seesCharges(req) && hasPermission(req.access, 'finance:manage') && extra === undefined
+    && parseDay(dueDay) && isId(automationId)
+    && await prisma.messageAutomation.findFirst({ where: { id: automationId, organizationId, kind: 'charge' } });
+  if (!automation) throw new GleegoError(404, 'PREVISTA', 'Mensagem não encontrada');
+  const patient = await requirePatient(req, patientId);
+  await prisma.outboundMessage.createMany({
+    data: [{
+      organizationId, patientId: patient.id, reminderKey: key, kind: 'charge',
+      body: 'Não enviada a pedido da clínica', sendAt: new Date(), status: 'cancelled', createdBy: userId,
+    }],
+    skipDuplicates: true,
+  });
+  await logAudit(req, 'mensagens.cobranca_pulada', 'Patient', patient.id, { vencimento: dueDay });
+  return res.json({ ok: true });
+}
+
 // POST /previstas/pular - não envia uma mensagem automática prevista
 router.post('/previstas/pular', handle(async (req, res) => {
   const key = String(req.body?.key || '');
+  if (key.startsWith('charge:')) return skipCharge(req, res, key);
   const [appointmentId, patientId, day, , , automationId] = key.split(':');
   const automation = isId(automationId) && await prisma.messageAutomation.findFirst({
     where: { id: automationId, organizationId: req.access.organizationId },
@@ -236,7 +263,7 @@ router.put('/pacientes/:id', handle(async (req, res) => {
 // DELETE /:id - cancela o que ainda não saiu
 router.delete('/:id', handle(async (req, res) => {
   const message = isId(req.params.id) && await prisma.outboundMessage.findFirst({
-    where: { id: req.params.id, organizationId: req.access.organizationId }, select: { id: true, patientId: true },
+    where: { id: req.params.id, organizationId: req.access.organizationId, ...chargeFilter(req) }, select: { id: true, patientId: true },
   });
   if (!message) throw new GleegoError(404, 'MENSAGEM', 'Mensagem não encontrada');
   await requirePatient(req, message.patientId);

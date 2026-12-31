@@ -29,13 +29,14 @@ const STATUS: Record<WhatsMessageStatus, { label: string; variant: "default" | "
   cancelled: { label: "Cancelada", variant: "outline" },
 };
 const MANUAL_FIELDS = ["primeiro_nome", "nome", "clinica"];
-const KIND_LABEL = { manual: null, reminder: "Lembrete", confirm: "Confirmação" };
+const KIND_LABEL = { manual: null, reminder: "Lembrete", confirm: "Confirmação", charge: "Cobrança" };
 const EMPTY_FORM = { patientId: "", text: "", date: "", time: "" };
 
 function SenderSettings({ data, onSaved }: { data: WhatsMessagesData; onSaved: () => void }) {
   const [accessId, setAccessId] = useState(data.sender?.id || (data.senders.length === 1 ? data.senders[0].id : ""));
+  const [pixKey, setPixKey] = useState(data.pixKey || "");
   const save = useMutation({
-    mutationFn: () => whatsMessagesApi.configure(accessId),
+    mutationFn: () => whatsMessagesApi.configure({ accessId, pixKey }),
     onSuccess: () => { toast({ title: "Configuração salva" }); onSaved(); },
     onError: (err: Error) => toast({ title: "Erro", description: err.message, variant: "destructive" }),
   });
@@ -59,6 +60,11 @@ function SenderSettings({ data, onSaved }: { data: WhatsMessagesData; onSaved: (
                 <SelectTrigger id="sender"><SelectValue placeholder="Escolha o agente" /></SelectTrigger>
                 <SelectContent>{data.senders.map((s) => <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}</SelectContent>
               </Select>
+            </div>
+            <div className="max-w-sm space-y-2">
+              <Label htmlFor="pix-key">Chave Pix da clínica</Label>
+              <Input id="pix-key" value={pixKey} maxLength={140} autoComplete="off" onChange={(e) => setPixKey(e.target.value)} />
+              <p className="text-xs text-muted-foreground">Vai no texto das cobranças, no campo {"{pix}"}. Confira com atenção: o paciente paga para esta chave.</p>
             </div>
             <Button onClick={() => save.mutate()} disabled={save.isPending || !accessId}>
               {save.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Salvar
@@ -217,7 +223,7 @@ export default function MensagensWhats() {
             {!data.sender && (
               <p className="rounded-lg border border-border bg-muted p-4 text-sm">Nada sai enquanto você não escolher o agente na aba Configurar.</p>
             )}
-            <AutomationsTab automations={data.automations} onChanged={refresh} />
+            <AutomationsTab automations={data.automations} pixKey={data.pixKey} onChanged={refresh} />
           </TabsContent>
         )}
         {data.canConfigure && (

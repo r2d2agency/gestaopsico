@@ -18,6 +18,7 @@ function matches(row, where = {}) {
     return Object.entries(cond).every(([op, raw]) => {
       const arg = comparable(raw);
       if (op === 'in') return arg.includes(value);
+      if (op === 'not') return value !== arg;
       if (op === 'endsWith') return String(value || '').endsWith(arg);
       if (op === 'gte') return value >= arg;
       if (op === 'lte') return value <= arg;
@@ -61,6 +62,7 @@ const prisma = {
   messageSetting: table('messageSetting'),
   messageAutomation: table('messageAutomation'),
   outboundMessage: table('outboundMessage', (m) => ({ ...m, patient: byId('patient', m.patientId) })),
+  account: table('account', (a) => ({ ...a, patient: byId('patient', a.patientId) })),
   auditEvent: table('auditEvent'),
   notification: { createMany: async () => ({}) },
   $executeRaw: async () => 1,
@@ -74,12 +76,13 @@ const realAccess = require('../src/middleware/access');
 stub('../src/middleware/access', { ...realAccess, loadAccess: (req, res, next) => { req.access = access; next(); } });
 
 const { hashKey, clinicNow } = require('../src/services/gleegoService');
-const { claimDue, plannedMessages, automationSendAt, toInstant, validateText } = require('../src/services/messageService');
+const { claimDue, nextSendAt, plannedMessages, automationSendAt, toInstant, validateText } = require('../src/services/messageService');
 const express = require('express');
 const app = express();
 app.use(express.json());
 app.use('/v1', require('../src/routes/gleegoApi'));
 app.use('/app', require('../src/routes/whatsMessages'));
+app.use('/accounts', require('../src/routes/accounts'));
 
 const TZ = 'America/Sao_Paulo';
 const ORG = uuid(1);
@@ -107,7 +110,7 @@ test.beforeEach(() => {
       patient(11, 'Paulo Reis', '(11) 98888-1234'), patient(12, 'Lia', '(11) 97777-1234', { professionalId: 'bia' }),
       patient(13, 'Sem Fone', null), patient(14, 'De Fora', '11966660000', { organizationId: uuid(2) }),
     ],
-    patientClinicLink: [], appointment: [], outboundMessage: [], auditEvent: [],
+    patientClinicLink: [], appointment: [], outboundMessage: [], auditEvent: [], account: [],
     messageSetting: [{ organizationId: ORG, accessId: uuid(21) }],
     messageAutomation: [{
       id: uuid(61), organizationId: ORG, kind: 'reminder', enabledAt: at('2030-01-01', '00:00'), hoursBefore: 24,
@@ -243,6 +246,121 @@ test('confirmação só pelo telefone do paciente e só do que já foi aprovado'
   db.appointment[0].status = 'scheduled';
   assert.equal((await confirm('5511988881234')).body.consulta.status, 'confirmed');
   assert.equal(db.appointment[0].status, 'confirmed');
+});
+
+const bill = (n, day, value, extra) => ({
+  id: uuid(n), organizationId: ORG, professionalId: 'ana', patientId: uuid(11), type: 'receivable', status: 'pending', value,
+  dueDate: new Date(`${day}T00:00:00.000Z`), createdAt: at('2030-01-01', '10:00'), description: 'SEGREDO', ...extra,
+});
+const chargeRule = (hoursBefore, extra) => ({
+  id: uuid(70), organizationId: ORG, kind: 'charge', hoursBefore, enabledAt: at('2030-01-01', '00:00'),
+  text: '{primeiro_nome}: {valor}, {vencimento}. Pix {pix}', ...extra,
+});
+
+test('cobrança automática junta o mesmo vencimento, sai uma vez às 9h e só do que está em aberto', async () => {
+  db.messageAutomation = [chargeRule(-72)];
+  db.account = [
+    bill(81, '2030-03-05', 200), bill(82, '2030-03-05', '150.50', { status: 'overdue' }), bill(83, '2030-03-05', 99, { status: 'paid' }),
+    bill(84, '2030-03-04', 70), bill(85, '2030-03-05', 70, { type: 'payable' }), bill(86, '2030-03-05', 70, { organizationId: uuid(2) }),
+    bill(87, '2030-03-05', 70, { patientId: uuid(13) }),
+  ];
+  const pix = { pix: 'pix@clinica.test' };
+  assert.equal((await claimAt(at('2030-03-08', '08:59'), pix)).length, 0);
+  assert.equal((await claimAt(at('2030-03-08', '09:00'))).length, 0, 'sem chave Pix, o texto que usa Pix não sai');
+  const [message, ...rest] = await claimAt(at('2030-03-08', '09:00'), pix);
+  assert.deepEqual([rest.length, message.tipo, message.texto], [0, 'cobranca', 'Paulo: R$ 350,50, 05/03/2030. Pix pix@clinica.test']);
+  assert.ok(!JSON.stringify(message).includes('SEGREDO'));
+  db.outboundMessage.forEach((m) => { m.status = 'sent'; });
+  assert.equal((await claimAt(at('2030-03-08', '10:00'), pix)).length, 0);
+});
+
+test('ligar a cobrança não dispara dívida antiga, e respeita antes, no dia, saída e paciente inativo', async () => {
+  const text = 'Oi';
+  db.account = [bill(81, '2030-03-05', 200)];
+  const count = async (hours, day, time = '09:00', extra) => {
+    db.outboundMessage = []; db.messageAutomation = [chargeRule(hours, { text, ...extra })];
+    return (await claimAt(at(day, time))).length;
+  };
+  assert.equal(await count(72, '2030-03-02'), 1);
+  assert.equal(await count(0, '2030-03-05'), 1);
+  assert.equal(await count(-24, '2030-03-20'), 0);
+  assert.equal(await count(-24, '2030-03-06', '15:00', { enabledAt: at('2030-03-06', '14:00') }), 0);
+  assert.equal(await count(-24, '2030-03-06', '15:00', { enabledAt: null }), 0);
+  assert.equal(await count(-24, '2030-03-06', '22:00'), 0);
+  db.account[0].createdAt = at('2030-03-05', '14:00');
+  assert.equal(await count(0, '2030-03-05', '15:00'), 0);
+  db.patient[0].messagesOptOut = true;
+  assert.equal(await count(-24, '2030-03-06'), 0);
+  Object.assign(db.patient[0], { messagesOptOut: false, status: 'inactive' });
+  assert.equal(await count(-24, '2030-03-06'), 0);
+});
+
+test('regras da automação de cobrança e da chave Pix', async () => {
+  as('admin');
+  const body = { kind: 'charge', hoursBefore: -72, text: 'Pix {pix}' };
+  assert.equal((await call('POST', '/app/automacoes', body)).status, 400);
+  assert.equal((await call('POST', '/app/automacoes', { ...body, text: '{hora}' })).status, 400);
+  assert.equal((await call('POST', '/app/automacoes', { ...body, kind: 'reminder', text: 'Oi' })).status, 400);
+  const config = (pixKey) => call('PUT', '/app/configuracao', { accessId: uuid(21), pixKey });
+  assert.equal((await config('a\nb')).status, 400);
+  assert.equal((await config(' pix@clinica.test ')).status, 200);
+  assert.equal((await call('GET', '/app')).body.pixKey, 'pix@clinica.test');
+  assert.equal((await call('POST', '/app/automacoes', body)).status, 201);
+  assert.equal((await config('')).status, 400);
+  assert.equal((await config(undefined)).status, 200);
+  assert.equal(db.messageSetting[0].pixKey, 'pix@clinica.test');
+});
+
+test('cobrança prevista aparece e pode ser pulada por quem vê o financeiro da clínica', async () => {
+  const today = clinicNow(TZ).day;
+  const old = new Date(Date.now() - 9 * 86400000);
+  const due = new Date(new Date(`${today}T00:00:00.000Z`).getTime() + 5 * 86400000).toISOString().slice(0, 10);
+  db.messageAutomation = [chargeRule(72, { text: 'Oi', enabledAt: old })];
+  db.account = [bill(81, due, 200, { createdAt: old })];
+  const { upcoming } = (await call('GET', '/app')).body;
+  assert.deepEqual(upcoming.map((u) => u.kind), ['charge']);
+  as('professional', 'ana');
+  assert.equal((await call('GET', '/app')).body.upcoming.length, 0);
+  assert.equal((await call('POST', '/app/previstas/pular', { key: upcoming[0].key })).status, 404);
+  as('secretary');
+  assert.equal((await call('POST', '/app/previstas/pular', { key: `${upcoming[0].key}:x` })).status, 404);
+  assert.equal((await call('POST', '/app/previstas/pular', { key: upcoming[0].key })).status, 200);
+  assert.equal((await call('GET', '/app')).body.upcoming.length, 0);
+});
+
+test('cobrar pelo Financeiro: mostra o texto, não repete e para quando o paciente paga', async () => {
+  const url = `/accounts/patient/${uuid(11)}/cobranca`;
+  assert.equal((await call('GET', url)).status, 404);
+  db.account = [bill(81, '2020-03-05', 200), bill(82, '2020-04-05', 100), bill(83, '2099-01-01', 50), bill(84, '2020-01-01', 70, { organizationId: uuid(2) })];
+  db.messageSetting[0].pixKey = 'pix@clinica.test';
+  const preview = (await call('GET', url)).body;
+  assert.deepEqual([preview.value, preview.count, preview.problem], [300, 2, null]);
+  assert.match(preview.text, /^Olá, Paulo! Aqui é da Clínica 1\. Está em aberto o valor de R\$ 300,00, referente a 2 cobranças vencidas desde 05\/03\/2020\. .*Pix: pix@clinica\.test\./);
+  as('professional', 'bia');
+  assert.equal((await call('POST', url, { text: 'Oi' })).status, 404);
+  as('financial');
+  assert.equal((await call('POST', url, { text: ' ' })).status, 400);
+  assert.equal((await call('POST', url, { text: 'Pague, {nome}' })).status, 400);
+  assert.equal((await call('POST', url, { text: 'Oi, Paulo' })).status, 201);
+  assert.equal((await call('POST', url, { text: 'Oi, Paulo' })).status, 409);
+  assert.deepEqual([db.outboundMessage[0].kind, db.outboundMessage[0].variables.valor], ['charge', 'R$ 300,00']);
+  assert.equal((await call('POST', '/accounts/bulk-pay', { ids: [uuid(81)] })).status, 200);
+  assert.equal(db.outboundMessage[0].status, 'cancelled');
+  as('professional', 'ana');
+  assert.equal((await call('GET', '/app')).body.messages.length, 0, 'psicólogo não vê cobrança feita pela clínica');
+  as('secretary');
+  assert.equal((await call('GET', '/app')).body.messages.length, 1);
+  db.patient[0].messagesOptOut = true;
+  assert.equal((await call('POST', url, { text: 'Oi' })).status, 400);
+  db.patient[0].messagesOptOut = false; db.messageSetting = [];
+  assert.match((await call('GET', url)).body.problem, /agente/);
+});
+
+test('cobrança feita à noite espera as 8h', () => {
+  const send = (time) => clinicNow(TZ, nextSendAt(TZ, at('2030-03-04', time)));
+  assert.deepEqual(send('15:00'), { day: '2030-03-04', minutes: 900 });
+  assert.deepEqual(send('21:30'), { day: '2030-03-05', minutes: 480 });
+  assert.deepEqual(send('06:00'), { day: '2030-03-04', minutes: 480 });
 });
 
 const future = { date: '2099-03-02', time: '10:00' };

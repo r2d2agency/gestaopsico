@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 
-const db = { user: [], organization: [], clinicMember: [], patient: [], couple: [], appointment: [], account: [], payment: [], record: [], auditEvent: [], notification: [], payoutRun: [], payoutItem: [], compensationAgreement: [] };
+const db = { user: [], organization: [], clinicMember: [], patient: [], couple: [], appointment: [], account: [], payment: [], record: [], auditEvent: [], notification: [], payoutRun: [], payoutItem: [], compensationAgreement: [], outboundMessage: [] };
 let seq = 0;
 const LINKS = {
   appointment: { patient: ['patient', 'patientId'], couple: ['couple', 'coupleId'], account: ['account', 'accountId'], professional: ['user', 'professionalId'] },

@@ -56,6 +56,17 @@ export interface PatientFinancialView {
   accounts: Array<{ id: string; description: string; value: number; dueDate: string; paidAt?: string; status: string; paymentMethod?: string; notes?: string }>;
 }
 
+/** Prévia da cobrança pelo WhatsApp. */
+export interface ChargePreview {
+  value: number;
+  count: number;
+  phone: string | null;
+  /** Por que não dá para enviar; null = pode enviar. */
+  problem: string | null;
+  text: string;
+  lastSentAt: string | null;
+}
+
 export const accountsApi = {
   list: (params?: Record<string, string>) =>
     apiRequest<{ data: Account[]; total: number }>(
@@ -64,6 +75,9 @@ export const accountsApi = {
   month: (month: string) => apiRequest<FinanceMonth>(`/accounts/month?month=${month}`),
   patientFinancial: (patientId: string) =>
     apiRequest<PatientFinancialView>(`/accounts/patient/${patientId}/financial`),
+  chargePreview: (patientId: string) => apiRequest<ChargePreview>(`/accounts/patient/${patientId}/cobranca`),
+  sendCharge: (patientId: string, text: string) =>
+    apiRequest<{ id: string; sendAt: string }>(`/accounts/patient/${patientId}/cobranca`, { method: "POST", body: { text } }),
   bulkPay: (data: { ids: string[]; paymentMethod?: string; paidAt?: string }) =>
     apiRequest<{ message: string; count: number }>(`/accounts/bulk-pay`, { method: "POST", body: data }),
   create: (data: Partial<Account>) =>

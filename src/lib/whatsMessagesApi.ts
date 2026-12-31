@@ -3,10 +3,11 @@ import { apiRequest } from "./api";
 export type WhatsMessageStatus = "scheduled" | "sending" | "sent" | "failed" | "cancelled";
 type PatientRef = { id: string; name: string };
 
-export type AutomationKind = "reminder" | "confirm";
+export type AutomationKind = "reminder" | "confirm" | "charge";
 
 export interface AutomationInput {
   kind: AutomationKind;
+  /** Horas antes da consulta. Na cobrança, conta do vencimento e fica negativo depois dele. */
   hoursBefore: number;
   text: string;
   enabled: boolean;
@@ -36,6 +37,8 @@ export interface UpcomingMessage {
 export interface WhatsMessagesData {
   timezone: string;
   canConfigure: boolean;
+  /** Chave Pix da clínica, usada nas cobranças. */
+  pixKey: string | null;
   senders: PatientRef[];
   sender: (PatientRef & { lastUsedAt: string | null }) | null;
   automations: Automation[];
@@ -48,7 +51,7 @@ const BASE = "/mensagens-whats";
 
 export const whatsMessagesApi = {
   get: () => apiRequest<WhatsMessagesData>(BASE),
-  configure: (accessId: string) => apiRequest(`${BASE}/configuracao`, { method: "PUT", body: { accessId } }),
+  configure: (body: { accessId: string; pixKey: string }) => apiRequest(`${BASE}/configuracao`, { method: "PUT", body }),
   saveAutomation: ({ id, ...body }: AutomationInput & { id?: string }) =>
     apiRequest(`${BASE}/automacoes${id ? `/${id}` : ""}`, { method: id ? "PUT" : "POST", body }),
   deleteAutomation: (id: string) => apiRequest(`${BASE}/automacoes/${id}`, { method: "DELETE" }),

@@ -35,12 +35,13 @@ Datas em `AAAA-MM-DD`, horas em `HH:MM`, no fuso informado por `/conexao`.
 
 ## Mensagens agendadas
 
-A clínica agenda mensagens e cria automações antes da consulta (lembrete ou pedido de confirmação) na tela **Mensagens de WhatsApp**, e escolhe um agente para enviar. A cada minuto o Whats Gleego chama `/mensagens/retirar` com a chave desse agente e recebe `{ mensagens: [{ id, tipo, telefone, nome, texto, variaveis }] }`. Outros agentes recebem a lista vazia.
+A clínica agenda mensagens e cria automações (lembrete, pedido de confirmação ou cobrança) na tela **Mensagens de WhatsApp**, e escolhe um agente para enviar. A cada minuto o Whats Gleego chama `/mensagens/retirar` com a chave desse agente e recebe `{ mensagens: [{ id, tipo, telefone, nome, texto, variaveis }] }`. Outros agentes recebem a lista vazia.
 
-- `tipo` é `lembrete`, `confirmacao` ou `avulsa`. `variaveis` serve para preencher modelos aprovados da Meta.
+- `tipo` é `lembrete`, `confirmacao`, `cobranca` ou `avulsa`. Na cobrança, `variaveis` traz `valor`, `vencimento` e `pix`. `variaveis` serve para preencher modelos aprovados da Meta.
 - Sem resultado em 10 minutos, a mesma mensagem é oferecida de novo com o mesmo `id`. Quem envia deve guardar o `id` para não repetir.
 - Mensagens com mais de 12 horas de atraso são marcadas como não enviadas.
 - As automáticas são calculadas da agenda na hora do envio, então remarcar ou cancelar a consulta já as corrige.
+- A cobrança sai às 9h do dia combinado (antes, no dia ou depois do vencimento), só do que está em aberto, uma por paciente e vencimento. A feita à mão, no Financeiro, sai na hora, entre 8h e 20h.
 - O pedido de confirmação não vai para quem já confirmou. Quando o paciente confirma, o agente chama `/consultas/:id/confirmar`.
 
 ## Erros

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { ChevronDown, Plus, Search } from "lucide-react";
+import { ChevronDown, MessageCircle, Plus, Search } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -10,13 +10,14 @@ import type { FinancePatient } from "@/lib/portalApi";
 import { cn } from "@/lib/utils";
 import AccountDialog from "./AccountDialog";
 import AccountMenu from "./AccountMenu";
+import ChargeDialog from "./ChargeDialog";
 import PayDialog from "./PayDialog";
 import { dayOf, METHODS, money, paidDay, STATUS, todayKey, useRefreshFinance } from "./shared";
 
 const isOpen = (status: string) => status === "pending" || status === "overdue";
 const sessionsLabel = (n: number) => (n === 1 ? "1 sessão" : `${n} sessões`);
 
-function PatientRow({ patient, onReceive }: { patient: FinancePatient; onReceive: () => void }) {
+function PatientRow({ patient, onReceive, onCharge }: { patient: FinancePatient; onReceive: () => void; onCharge: () => void }) {
   const [expanded, setExpanded] = useState(false);
   const refresh = useRefreshFinance();
   const open = patient.pending + patient.overdue;
@@ -31,7 +32,7 @@ function PatientRow({ patient, onReceive }: { patient: FinancePatient; onReceive
 
   return (
     <li>
-      <div className="grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-3 p-4 sm:grid-cols-[minmax(0,1fr)_7rem_7rem_7rem_6.5rem]">
+      <div className="grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-3 p-4 sm:grid-cols-[minmax(0,1fr)_7rem_7rem_7rem_9rem]">
         <button type="button" onClick={() => setExpanded((v) => !v)} aria-expanded={expanded} className="flex min-w-0 items-center gap-2 text-left">
           <ChevronDown className={cn("h-4 w-4 shrink-0 text-muted-foreground transition-transform", !expanded && "-rotate-90")} />
           <span className="min-w-0">
@@ -52,7 +53,16 @@ function PatientRow({ patient, onReceive }: { patient: FinancePatient; onReceive
           ))}
         </dl>
         <div className="col-start-2 row-start-1 text-right sm:col-start-5">
-          {open > 0 ? <Button size="sm" onClick={onReceive}>Receber</Button>
+          {open > 0 ? (
+            <div className="flex justify-end gap-1.5">
+              {patient.patientId && (
+                <Button size="sm" variant="outline" className="px-2.5" aria-label={`Cobrar ${patient.name} pelo WhatsApp`} title="Cobrar pelo WhatsApp" onClick={onCharge}>
+                  <MessageCircle className="h-4 w-4" />
+                </Button>
+              )}
+              <Button size="sm" onClick={onReceive}>Receber</Button>
+            </div>
+          )
             : patient.paid > 0 && !patient.unbilled.length ? <Badge variant="secondary" className={STATUS.paid.className}>Em dia</Badge> : null}
         </div>
       </div>
@@ -97,6 +107,7 @@ export default function ReceberTab({ patients }: { patients: FinancePatient[] })
   const [search, setSearch] = useState("");
   const [onlyOpen, setOnlyOpen] = useState(false);
   const [receiving, setReceiving] = useState<FinancePatient | null>(null);
+  const [charging, setCharging] = useState<FinancePatient | null>(null);
   const [creating, setCreating] = useState(false);
   const plain = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   const visible = patients.filter((p) => plain(p.name).includes(plain(search)) && (!onlyOpen || p.pending + p.overdue > 0 || p.unbilled.length > 0));
@@ -112,12 +123,12 @@ export default function ReceberTab({ patients }: { patients: FinancePatient[] })
         <Button variant="outline" className="sm:ml-auto" onClick={() => setCreating(true)}><Plus className="mr-1.5 h-4 w-4" />Cobrança avulsa</Button>
       </div>
       <div className="overflow-hidden rounded-xl border bg-card">
-        <div aria-hidden className="hidden grid-cols-[minmax(0,1fr)_7rem_7rem_7rem_6.5rem] gap-x-4 border-b px-4 py-2.5 text-xs font-medium text-muted-foreground sm:grid">
+        <div aria-hidden className="hidden grid-cols-[minmax(0,1fr)_7rem_7rem_7rem_9rem] gap-x-4 border-b px-4 py-2.5 text-xs font-medium text-muted-foreground sm:grid">
           <span>Paciente</span><span className="text-right">Total</span><span className="text-right">Pago</span><span className="text-right">Em aberto</span><span />
         </div>
         {visible.length ? (
           <ul className="divide-y">
-            {visible.map((p) => <PatientRow key={p.patientId || "none"} patient={p} onReceive={() => setReceiving(p)} />)}
+            {visible.map((p) => <PatientRow key={p.patientId || "none"} patient={p} onReceive={() => setReceiving(p)} onCharge={() => setCharging(p)} />)}
           </ul>
         ) : (
           <p className="p-8 text-center text-sm text-muted-foreground">
@@ -134,6 +145,7 @@ export default function ReceberTab({ patients }: { patients: FinancePatient[] })
           onClose={() => setReceiving(null)}
         />
       )}
+      {charging?.patientId && <ChargeDialog patientId={charging.patientId} name={charging.name} onClose={() => setCharging(null)} />}
       {creating && <AccountDialog type="receivable" onClose={() => setCreating(false)} />}
     </div>
   );

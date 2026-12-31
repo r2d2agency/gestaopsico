@@ -17,6 +17,9 @@ const {
   today,
 } = require('../services/billingService');
 
+const { GleegoError, dayKey, phoneKey } = require('../services/gleegoService');
+const { chargeVars, loadMessageClinic, nextSendAt, validateText } = require('../services/messageService');
+
 const router = express.Router();
 const prisma = require('../db');
 
@@ -148,6 +151,94 @@ router.get('/month', requireScope('private', 'clinic'), async (req, res) => {
   }
 });
 
+/**
+ * O que cobrar do paciente agora: tudo o que venceu ou, se nada venceu, o próximo
+ * vencimento. Sai do mesmo recorte de contas que a pessoa pode gerenciar.
+ */
+async function chargeFor(req) {
+  const where = manageWhere(req.access);
+  if (!where) throw new GleegoError(403, 'PERMISSAO', 'Sem permissão para cobrar');
+  if (!req.access.organizationId) throw new GleegoError(400, 'CLINICA', 'Usuário sem clínica vinculada');
+  const { patientId } = req.params;
+  const open = /^[0-9a-f-]{36}$/i.test(patientId) ? await prisma.account.findMany({
+    where: { ...where, organizationId: req.access.organizationId, type: 'receivable', patientId, ...accountStatusWhere('open') },
+    orderBy: { dueDate: 'asc' },
+    include: { patient: { select: { id: true, name: true, phone: true, messagesOptOut: true } } },
+  }) : [];
+  if (!open.length) throw new GleegoError(404, 'COBRANCA', 'Este paciente não tem cobrança em aberto');
+  const [{ patient }] = open;
+  const day = today();
+  const overdue = open.filter((a) => dayKey(a.dueDate) < day);
+  const accounts = overdue.length ? overdue : open.filter((a) => dayKey(a.dueDate) === dayKey(open[0].dueDate));
+  const value = accounts.reduce((sum, a) => sum + Number(a.value), 0);
+  const clinic = await loadMessageClinic(prisma, req.access.organizationId);
+  const problem = !clinic.sender ? 'O dono da clínica precisa escolher o agente que envia, em Mensagens de WhatsApp.'
+    : patient.messagesOptOut ? 'Este paciente pediu para não receber mensagens.'
+      : !phoneKey(patient.phone) ? 'Paciente sem telefone com DDD no cadastro.' : null;
+  const variables = chargeVars(patient, { value, dueDay: dayKey(accounts[0].dueDate) }, clinic);
+  return { patient, accounts, value, clinic, problem, variables, late: overdue.length > 0 };
+}
+
+function chargeText({ accounts, variables: v, late }) {
+  const several = new Set(accounts.map((a) => dayKey(a.dueDate))).size > 1;
+  const due = several ? `, referente a ${accounts.length} cobranças vencidas desde ${v.vencimento}`
+    : late ? `, que venceu em ${v.vencimento}` : `, com vencimento em ${v.vencimento}`;
+  return `Olá, ${v.primeiro_nome}! Aqui é da ${v.clinica}. Está em aberto o valor de ${v.valor}${due}.${v.pix ? ` Você pode pagar pelo Pix: ${v.pix}.` : ''} Se já pagou, desconsidere e nos envie o comprovante.`;
+}
+
+const chargeRoute = (fn) => async (req, res) => {
+  try {
+    await fn(req, res);
+  } catch (err) {
+    if (err instanceof GleegoError) return res.status(err.status).json({ error: err.message });
+    console.error('Cobrança pelo WhatsApp:', err);
+    return res.status(500).json({ error: 'Erro na cobrança pelo WhatsApp' });
+  }
+};
+
+// GET /api/accounts/patient/:patientId/cobranca - prévia da cobrança pelo WhatsApp
+router.get('/patient/:patientId/cobranca', chargeRoute(async (req, res) => {
+  const charge = await chargeFor(req);
+  const last = await prisma.outboundMessage.findFirst({
+    where: { organizationId: req.access.organizationId, patientId: charge.patient.id, kind: 'charge', status: 'sent' }, orderBy: { sentAt: 'desc' },
+  });
+  res.json({
+    value: charge.value, count: charge.accounts.length, phone: charge.patient.phone, problem: charge.problem,
+    text: chargeText(charge), lastSentAt: last?.sentAt || null,
+  });
+}));
+
+// POST /api/accounts/patient/:patientId/cobranca - envia a cobrança pelo WhatsApp
+router.post('/patient/:patientId/cobranca', chargeRoute(async (req, res) => {
+  const { patient, clinic, problem, variables, value } = await chargeFor(req);
+  if (problem) throw new GleegoError(400, 'ENVIO', problem);
+  const body = validateText(req.body?.text, []);
+  const { organizationId, userId } = req.access;
+  const message = await prisma.$transaction(async (tx) => {
+    // Dois cliques ao mesmo tempo não cobram duas vezes.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`cobranca:${patient.id}`}))`;
+    const waiting = await tx.outboundMessage.findFirst({
+      where: { organizationId, patientId: patient.id, kind: 'charge', status: { in: ['scheduled', 'sending'] } }, select: { id: true },
+    });
+    if (waiting) throw new GleegoError(409, 'REPETIDA', 'Já há uma cobrança para este paciente saindo pelo WhatsApp');
+    return tx.outboundMessage.create({
+      data: { organizationId, patientId: patient.id, kind: 'charge', body, variables, sendAt: nextSendAt(clinic.timezone), createdBy: userId },
+    });
+  });
+  await logAudit(req, 'mensagens.cobranca_enviada', 'OutboundMessage', message.id, { patientId: patient.id, valor: value });
+  res.status(201).json({ id: message.id, sendAt: message.sendAt });
+}));
+
+/** Quem acabou de pagar não recebe a cobrança que ainda não saiu. Falhar aqui não desfaz o pagamento. */
+async function cancelWaitingCharges(accounts) {
+  const patientIds = [...new Set(accounts.map((a) => a.patientId).filter(Boolean))];
+  if (!patientIds.length) return;
+  await prisma.outboundMessage.updateMany({
+    where: { patientId: { in: patientIds }, organizationId: { in: [...new Set(accounts.map((a) => a.organizationId).filter(Boolean))] }, kind: 'charge', status: 'scheduled' },
+    data: { status: 'cancelled' },
+  }).catch((err) => console.error('Cancelar cobrança pelo WhatsApp:', err));
+}
+
 // GET /api/accounts/patient/:patientId/financial - patient financial view
 // Returns sessions attended + payments + balance (acumulado)
 router.get('/patient/:patientId/financial', requireScope('private', 'clinic'), async (req, res) => {
@@ -248,7 +339,7 @@ router.post('/bulk-pay', async (req, res) => {
     if (!scopeWhere) return res.status(403).json({ error: 'Sem permissão para esta ação' });
     const accessible = await prisma.account.findMany({
       where: { id: { in: ids }, ...scopeWhere, ...accountStatusWhere('open') },
-      select: { id: true },
+      select: { id: true, patientId: true, organizationId: true },
     });
     if (!accessible.length) return res.status(404).json({ error: 'Nenhuma conta em aberto foi encontrada' });
     const date = paidAt ? new Date(paidAt) : new Date();
@@ -258,6 +349,7 @@ router.post('/bulk-pay', async (req, res) => {
       data: { status: 'paid', paidAt: date, ...(paymentMethod ? { paymentMethod } : {}) }
     });
     await syncAppointmentPaymentStatus(accessibleIds, true);
+    await cancelWaitingCharges(accessible);
     await logAudit(req, 'account.bulk_paid', 'Account', null, { count: result.count });
     res.json({ message: 'Pagamentos registrados', count: result.count });
   } catch (err) {
@@ -344,6 +436,7 @@ router.put('/:id', async (req, res) => {
       include: { patient: { select: { id: true, name: true } } }
     });
     if (status !== undefined) await syncAppointmentPaymentStatus(account.id, account.status === 'paid');
+    if (account.status === 'paid') await cancelWaitingCharges([account]);
     await logAudit(req, 'account.updated', 'Account', account.id, { scope: account.scope, status: account.status });
 
     res.json(presentAccount(account));

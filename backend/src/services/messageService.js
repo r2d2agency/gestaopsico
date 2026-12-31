@@ -4,14 +4,17 @@
  * Automações não ficam gravadas com antecedência: são calculadas da agenda na hora
  * de enviar. Assim, remarcar ou cancelar a consulta já corrige a mensagem.
  */
-const { GleegoError, clinicNow, dayKey, parseDay, phoneKey, toMinutes } = require('./gleegoService');
+const { GleegoError, bookingRules, clinicNow, dayKey, parseDay, phoneKey, toMinutes } = require('./gleegoService');
 
-const AUTOMATION_KINDS = ['reminder', 'confirm'];
+const AUTOMATION_KINDS = ['reminder', 'confirm', 'charge'];
 const AUTOMATION_HOURS = [2, 3, 4, 6, 12, 24, 48, 72];
+const CHARGE_HOURS = [72, 24, 0, -24, -72, -168]; // a partir do vencimento; negativo = depois
+const CHARGE_TIME = '09:00';
 const MAX_AUTOMATIONS = 10;
 const REMINDER_STATUSES = ['scheduled', 'confirmed', 'pending'];
 const PATIENT_VARS = ['nome', 'primeiro_nome', 'clinica'];
 const REMINDER_VARS = [...PATIENT_VARS, 'data', 'dia_semana', 'hora', 'profissional'];
+const CHARGE_VARS = [...PATIENT_VARS, 'valor', 'vencimento', 'pix'];
 const MAX_TEXT = 1000;
 const FIRST_MINUTE = 8 * 60; // automações só saem entre 8h e 20h
 const LAST_MINUTE = 20 * 60;
@@ -46,6 +49,8 @@ function automationSendAt(start, hours, timezone) {
   return start - morning >= 2 * HOUR ? morning : moveTo(LAST_MINUTE - 24 * 60);
 }
 
+const addDays = (day, days) => dayKey(new Date(parseDay(day).getTime() + days * 24 * HOUR));
+
 function render(text, variables) {
   return String(text).replace(/\{(\w+)\}/g, (match, key) => variables[key] ?? match);
 }
@@ -73,6 +78,25 @@ function reminderVars(patient, appointment, clinic) {
     hora: appointment.time,
     profissional: appointment.professional?.name || '',
   };
+}
+
+const formatDay = (day) => day.split('-').reverse().join('/');
+
+function chargeVars(patient, { value, dueDay }, { clinic, pix }) {
+  return {
+    ...patientVars(patient, clinic),
+    // O Intl usa espaço especial depois do R$, que atrapalha quem copia o valor.
+    valor: value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }).replace(/\s/g, ' '),
+    vencimento: formatDay(dueDay),
+    pix: pix || '',
+  };
+}
+
+/** Cobrança feita à mão sai na hora; fora das 8h às 20h, espera o próximo horário. */
+function nextSendAt(timezone, now = new Date()) {
+  const { day, minutes } = clinicNow(timezone, now);
+  if (minutes >= FIRST_MINUTE && minutes < LAST_MINUTE) return now;
+  return toInstant(minutes < FIRST_MINUTE ? day : addDays(day, 1), '08:00', timezone);
 }
 
 /** Quem recebe: o paciente ou os dois do casal, sem repetir telefone. */
@@ -103,7 +127,7 @@ const REMINDER_SELECT = {
  * e os pedidos de confirmação de quem já confirmou.
  */
 async function plannedMessages(db, { automations, organizationId, professionalIds, timezone, clinic, until, now = new Date() }) {
-  const active = automations.filter((a) => a.enabledAt);
+  const active = automations.filter((a) => a.enabledAt && a.kind !== 'charge');
   if (!active.length || !professionalIds.length) return [];
   const today = parseDay(clinicNow(timezone, now).day);
   const appointments = await db.appointment.findMany({
@@ -133,7 +157,68 @@ async function plannedMessages(db, { automations, organizationId, professionalId
   });
 }
 
-const KIND_NAMES = { manual: 'avulsa', reminder: 'lembrete', confirm: 'confirmacao' };
+/**
+ * Cobranças automáticas a enviar de hoje até `until`, às 9h do dia combinado.
+ * O que está em aberto com o mesmo vencimento vai em uma mensagem só por paciente.
+ * Contas pagas saem sozinhas; ligar a automação não cobra o que já venceu antes.
+ */
+async function plannedCharges(db, { automations, organizationId, timezone, clinic, pix, until, now = new Date() }) {
+  const today = clinicNow(timezone, now).day;
+  const runs = automations
+    .filter((a) => a.kind === 'charge' && a.enabledAt && (pix || !a.text.includes('{pix}')))
+    .flatMap((automation) => {
+      const list = [];
+      for (let day = today; ; day = addDays(day, 1)) {
+        const sendAt = toInstant(day, CHARGE_TIME, timezone);
+        if (sendAt > until) return list;
+        if (sendAt >= automation.enabledAt) list.push({ automation, sendAt, dueDay: addDays(day, automation.hoursBefore / 24) });
+      }
+    });
+  if (!runs.length) return [];
+  const days = runs.map((r) => r.dueDay).sort();
+  const accounts = await db.account.findMany({
+    where: {
+      organizationId, type: 'receivable', status: { in: ['pending', 'overdue'] }, patientId: { not: null },
+      dueDate: { gte: parseDay(days[0]), lte: parseDay(days[days.length - 1]) },
+    },
+    select: { value: true, dueDate: true, createdAt: true, patient: { select: PERSON } },
+  });
+  return runs.flatMap(({ automation, sendAt, dueDay }) => {
+    const byPatient = new Map();
+    for (const account of accounts) {
+      const { patient } = account;
+      if (dayKey(account.dueDate) !== dueDay || account.createdAt > sendAt || patient?.status !== 'active') continue;
+      const entry = byPatient.get(patient.id) || { patient, value: 0 };
+      entry.value += Number(account.value);
+      byPatient.set(patient.id, entry);
+    }
+    return [...byPatient.values()].filter((e) => e.value > 0).map(({ patient, value }) => {
+      const variables = chargeVars(patient, { value, dueDay }, { clinic, pix });
+      return {
+        key: `charge:${patient.id}:${dueDay}:${automation.id}`, kind: 'charge',
+        patient, sendAt, variables, body: render(automation.text, variables),
+      };
+    });
+  });
+}
+
+/** Quem envia, fuso, nome e Pix usados nas mensagens da clínica. */
+async function loadMessageClinic(db, organizationId) {
+  const organization = await db.organization.findUnique({
+    where: { id: organizationId },
+    select: { name: true, settings: true, messageSetting: { include: { access: true } } },
+  });
+  const setting = organization.messageSetting;
+  return {
+    organizationId,
+    sender: setting?.access && !setting.access.revokedAt ? setting.access : null,
+    timezone: bookingRules(organization.settings).timezone,
+    clinic: organization.settings?.businessName || organization.name,
+    pix: setting?.pixKey || null,
+  };
+}
+
+const KIND_NAMES = { manual: 'avulsa', reminder: 'lembrete', confirm: 'confirmacao', charge: 'cobranca' };
 
 /** Retira as mensagens vencidas para envio. Deve rodar dentro de uma transação. */
 async function claimDue(tx, context) {
@@ -144,12 +229,14 @@ async function claimDue(tx, context) {
   if (minutes >= FIRST_MINUTE && minutes <= LAST_MINUTE + GRACE_MINUTES) {
     const automations = await tx.messageAutomation.findMany({ where: { organizationId } });
     const until = new Date(now.getTime() + (Math.max(...AUTOMATION_HOURS) + 24) * HOUR);
-    const due = (await plannedMessages(tx, { ...context, automations, until, now }))
-      .filter((r) => r.sendAt <= now && phoneKey(r.patient.phone) && !r.patient.messagesOptOut);
+    const due = [
+      ...await plannedMessages(tx, { ...context, automations, until, now }),
+      ...await plannedCharges(tx, { ...context, automations, until: now, now }),
+    ].filter((r) => r.sendAt <= now && phoneKey(r.patient.phone) && !r.patient.messagesOptOut);
     if (due.length) {
       await tx.outboundMessage.createMany({
         data: due.map((r) => ({
-          organizationId, patientId: r.patient.id, appointmentId: r.appointment.id, reminderKey: r.key,
+          organizationId, patientId: r.patient.id, appointmentId: r.appointment?.id, reminderKey: r.key,
           kind: r.kind, body: r.body, variables: r.variables, sendAt: now,
         })),
         skipDuplicates: true,
@@ -192,6 +279,6 @@ async function claimDue(tx, context) {
 }
 
 module.exports = {
-  AUTOMATION_HOURS, AUTOMATION_KINDS, MAX_AUTOMATIONS, PATIENT_VARS, REMINDER_VARS,
-  automationSendAt, claimDue, patientVars, plannedMessages, render, toInstant, validateText,
+  AUTOMATION_HOURS, AUTOMATION_KINDS, CHARGE_HOURS, CHARGE_VARS, MAX_AUTOMATIONS, PATIENT_VARS, REMINDER_VARS,
+  automationSendAt, chargeVars, claimDue, loadMessageClinic, nextSendAt, patientVars, plannedCharges, plannedMessages, render, toInstant, validateText,
 };
