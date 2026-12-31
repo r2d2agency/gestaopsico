@@ -210,9 +210,12 @@ router.post('/', requireScope('private', 'clinic'), async (req, res) => {
     if (data.appointmentId) {
       const appointment = await prisma.appointment.findFirst({
         where: { id: data.appointmentId, professionalId: req.access.userId },
-        select: { id: true },
+        select: { id: true, patientReview: true },
       });
       if (!appointment) return res.status(404).json({ error: 'Consulta não encontrada' });
+      if (appointment.patientReview) {
+        return res.status(409).json({ error: 'Confira o paciente desta consulta na agenda antes de escrever o prontuário.' });
+      }
     }
     const record = await prisma.record.create({ data });
     await logAudit(req, 'record.created', 'Record', record.id, {

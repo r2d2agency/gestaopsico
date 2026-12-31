@@ -31,7 +31,7 @@ const sections: { kind: GleegoKind; title: string; description: string; icon: ty
   {
     kind: "user",
     title: "Usuários do Whats Gleego",
-    description: "Veem as agendas escolhidas dentro do Whats Gleego, sem poder alterar.",
+    description: "Veem as agendas escolhidas dentro do Whats Gleego. Você decide quem também pode agendar pelo chat.",
     icon: UserRound,
     add: "Liberar usuário",
     placeholder: "Ex.: Joana, recepção",
@@ -128,7 +128,7 @@ export default function WhatsGleego() {
                 <CardTitle className="flex items-center gap-2 text-lg"><section.icon className="h-5 w-5 text-primary" />{section.title}</CardTitle>
                 <CardDescription className="max-w-xl">{section.description}</CardDescription>
               </div>
-              <Button size="sm" onClick={() => setForm({ name: "", kind: section.kind, professionalIds: [], showPatientNames: false })}>
+              <Button size="sm" onClick={() => setForm({ name: "", kind: section.kind, professionalIds: [], showPatientNames: false, canBook: false, canRegister: false })}>
                 <Plus className="mr-2 h-4 w-4" />{section.add}
               </Button>
             </CardHeader>
@@ -144,6 +144,8 @@ export default function WhatsGleego() {
                         <p className="text-sm text-muted-foreground">
                           Agendas: {agendas.filter((a) => access.professionalIds.includes(a.id)).map((a) => a.name).join(", ") || "nenhuma ativa"}
                           {access.showPatientNames && " · vê o nome dos pacientes"}
+                          {access.canBook && " · agenda pelo chat"}
+                          {(access.kind === "agent" || access.canBook) && (access.canRegister ? " · cadastra pacientes novos" : " · só pacientes cadastrados")}
                         </p>
                         <p className="text-xs text-muted-foreground">
                           Chave {access.keyPrefix}… · {access.lastUsedAt
@@ -153,7 +155,7 @@ export default function WhatsGleego() {
                       </div>
                       <div className="flex gap-1">
                         <Button variant="ghost" size="sm" onClick={() => setForm({ ...access })}>
-                          <Pencil className="mr-1.5 h-4 w-4" />Agendas
+                          <Pencil className="mr-1.5 h-4 w-4" />Editar
                         </Button>
                         <Button variant="ghost" size="sm" onClick={() => setConfirm({ action: "rotate", access })}>
                           <KeyRound className="mr-1.5 h-4 w-4" />Nova chave
@@ -204,10 +206,28 @@ export default function WhatsGleego() {
               {form.kind === "user" && (
                 <label className="flex items-center justify-between gap-4 text-sm">
                   <span>
+                    <span className="block font-medium">Pode agendar pelo chat</span>
+                    <span className="text-muted-foreground">Marca, remarca, cancela e confirma sessões, e busca pacientes destas agendas pelo nome.</span>
+                  </span>
+                  <Switch checked={form.canBook} onCheckedChange={(v) => setForm({ ...form, canBook: v })} />
+                </label>
+              )}
+              {form.kind === "user" && (
+                <label className="flex items-center justify-between gap-4 text-sm">
+                  <span>
                     <span className="block font-medium">Mostrar o nome dos pacientes</span>
                     <span className="text-muted-foreground">Desligado, os horários ocupados aparecem só como "Ocupado".</span>
                   </span>
                   <Switch checked={form.showPatientNames} onCheckedChange={(v) => setForm({ ...form, showPatientNames: v })} />
+                </label>
+              )}
+              {(form.kind === "agent" || form.canBook) && (
+                <label className="flex items-center justify-between gap-4 text-sm">
+                  <span>
+                    <span className="block font-medium">Pode cadastrar paciente novo</span>
+                    <span className="text-muted-foreground">Desligado, só agenda para quem já está cadastrado na clínica.</span>
+                  </span>
+                  <Switch checked={form.canRegister} onCheckedChange={(v) => setForm({ ...form, canRegister: v })} />
                 </label>
               )}
               <DialogFooter>

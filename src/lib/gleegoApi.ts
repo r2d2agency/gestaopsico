@@ -8,6 +8,8 @@ export interface GleegoAccess {
   kind: GleegoKind;
   professionalIds: string[];
   showPatientNames: boolean;
+  canBook: boolean;
+  canRegister: boolean;
   keyPrefix: string;
   lastUsedAt: string | null;
   createdAt: string;
@@ -18,6 +20,8 @@ export interface GleegoAccessInput {
   kind: GleegoKind;
   professionalIds: string[];
   showPatientNames: boolean;
+  canBook: boolean;
+  canRegister: boolean;
 }
 
 export interface GleegoConfig {

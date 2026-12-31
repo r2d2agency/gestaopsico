@@ -117,6 +117,13 @@ function publicAppointment(appointment, { showNames = false } = {}) {
   };
 }
 
+/** Texto sem acento nem maiúscula, para comparar nomes. */
+const plain = (text) => String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+const firstName = (name) => plain(name).split(/\s+/)[0];
+
+/** O nome dito na conversa bate com o do cadastro? Compara só o primeiro nome. */
+const sameFirstName = (a, b) => firstName(a) === firstName(b);
+
 module.exports = {
   ACTIVE_STATUSES,
   GleegoError,
@@ -130,6 +137,8 @@ module.exports = {
   hashKey,
   parseDay,
   phoneKey,
+  plain,
   publicAppointment,
+  sameFirstName,
   toMinutes,
 };

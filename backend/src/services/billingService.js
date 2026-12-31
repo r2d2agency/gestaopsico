@@ -29,6 +29,8 @@ function sessionBillingValue(appointment, patient) {
 async function ensureReceivableForAppointment(appointment, professionalId, prismaClient = prisma) {
   if (!appointment?.patientId || !appointment?.patient) return null;
   if (appointment.patient.billingMode === 'monthly') return null;
+  // Paciente ainda não conferido: a cobrança sai quando a clínica confirmar quem é.
+  if (appointment.patientReview) return null;
 
   const candidates = await prismaClient.account.findMany({
     where: {

@@ -14,7 +14,7 @@ router.use((req, res, next) => (req.access.organizationId
   : res.status(400).json({ error: 'Usuário sem clínica vinculada' })));
 
 const PUBLIC_FIELDS = {
-  id: true, name: true, kind: true, professionalIds: true, showPatientNames: true,
+  id: true, name: true, kind: true, professionalIds: true, showPatientNames: true, canBook: true, canRegister: true,
   keyPrefix: true, lastUsedAt: true, createdAt: true,
 };
 
@@ -45,6 +45,13 @@ async function validateInput(req) {
   }
   return { name, professionalIds: ids };
 }
+
+/** O que o acesso pode. Ver nomes e agendar são opções só de usuário; o agente sempre agenda. */
+const accessOptions = (kind, body) => ({
+  showPatientNames: kind === 'user' && body?.showPatientNames === true,
+  canBook: kind === 'user' && body?.canBook === true,
+  canRegister: body?.canRegister === true && (kind === 'agent' || body?.canBook === true),
+});
 
 async function findOwn(req) {
   const access = await prisma.gleegoAccess.findFirst({
@@ -81,7 +88,7 @@ router.post('/', handle(async (req, res) => {
     data: {
       ...input,
       kind,
-      showPatientNames: kind === 'user' && req.body?.showPatientNames === true,
+      ...accessOptions(kind, req.body),
       organizationId: req.access.organizationId,
       createdBy: req.access.userId,
       keyHash,
@@ -89,7 +96,7 @@ router.post('/', handle(async (req, res) => {
     },
     select: PUBLIC_FIELDS,
   });
-  await logAudit(req, 'gleego.access_created', 'GleegoAccess', access.id, { kind, professionalIds: access.professionalIds });
+  await logAudit(req, 'gleego.access_created', 'GleegoAccess', access.id, { kind, professionalIds: access.professionalIds, canBook: access.canBook, canRegister: access.canRegister });
   res.status(201).json({ access, key });
 }));
 
@@ -99,11 +106,11 @@ router.put('/:id', handle(async (req, res) => {
   const input = await validateInput(req);
   const access = await prisma.gleegoAccess.update({
     where: { id: existing.id },
-    data: { ...input, showPatientNames: existing.kind === 'user' && req.body?.showPatientNames === true },
+    data: { ...input, ...accessOptions(existing.kind, req.body) },
     select: PUBLIC_FIELDS,
   });
   await logAudit(req, 'gleego.access_updated', 'GleegoAccess', access.id, {
-    professionalIds: access.professionalIds, showPatientNames: access.showPatientNames,
+    professionalIds: access.professionalIds, showPatientNames: access.showPatientNames, canBook: access.canBook, canRegister: access.canRegister,
   });
   res.json({ access });
 }));

@@ -195,7 +195,7 @@ router.get('/', requireScope('private', 'clinic'), async (req, res) => {
       },
       orderBy: [{ date: 'asc' }, { time: 'asc' }]
     });
-    res.json(appointments);
+    res.json(appointments.map((a) => tenant.visibleAppointment(req.access, a)));
   } catch (err) {
     res.status(500).json({ error: 'Erro ao listar consultas', details: err.message });
   }
@@ -226,7 +226,7 @@ router.get('/:id', async (req, res) => {
         fullAppointment.couple.patient2 = tenant.stripClinicalPatientFields(req.access, fullAppointment.couple.patient2, { force: true });
       }
     }
-    res.json(fullAppointment);
+    res.json(tenant.visibleAppointment(req.access, fullAppointment));
   } catch (err) {
     res.status(500).json({ error: 'Erro ao buscar consulta' });
   }
@@ -338,6 +338,81 @@ router.post('/', requireScope('private', 'clinic'), async (req, res) => {
 });
 
 // PUT /api/consultas/:id
+const REVIEW_FIRST = 'Confira o paciente desta consulta na agenda antes de continuar.';
+const OPEN_STATUSES = ['scheduled', 'confirmed', 'pending', 'pending_approval'];
+
+// PUT /api/consultas/:id/paciente - confirma quem é o paciente ou troca pelo cadastro certo
+router.put('/:id/paciente', async (req, res) => {
+  try {
+    const allowed = await canAccessAppointment(req.access, req.params.id, 'agenda:manage');
+    const appointment = allowed && await prisma.appointment.findFirst({
+      where: { id: allowed.id }, include: { patient: { select: { id: true, name: true, sessionValue: true } } },
+    });
+    if (!appointment?.patient) return res.status(404).json({ error: 'Consulta não encontrada' });
+    const { patientId, savePhone } = req.body || {};
+    const target = await canAccessPatient(req.access, patientId, savePhone ? 'patient:manage' : 'patient:read');
+    if (!target) return res.status(404).json({ error: 'Paciente não encontrado nesta clínica' });
+
+    const previous = appointment.patient;
+    const swapping = target.id !== previous.id;
+    if (swapping) {
+      const [records, payments] = await Promise.all([
+        prisma.record.count({ where: { appointmentId: appointment.id } }),
+        prisma.payment.count({ where: { appointmentId: appointment.id } }),
+      ]);
+      // Enquanto não foi conferida, a consulta não gerou cobrança: ainda dá para trocar.
+      const closed = !appointment.patientReview && (!OPEN_STATUSES.includes(appointment.status) || appointment.attended);
+      if (closed || records || payments) {
+        return res.status(409).json({ error: 'Esta consulta já foi realizada, cobrada ou tem prontuário. O paciente não pode mais ser trocado.' });
+      }
+    }
+
+    const reviewed = swapping && appointment.attended ? [appointment] : [];
+    const updated = await prisma.$transaction(async (tx) => {
+      if (savePhone && appointment.contactPhone) {
+        await tx.patient.update({ where: { id: target.id }, data: { phone: appointment.contactPhone } });
+      }
+      if (!swapping) {
+        // Confirmar vale para todas as consultas que este telefone pediu para o paciente.
+        reviewed.push(...await tx.appointment.findMany({ where: { patientId: target.id, contactPhone: appointment.contactPhone, patientReview: { not: null }, attended: true } }));
+        await tx.appointment.updateMany({ where: { patientId: target.id, contactPhone: appointment.contactPhone, patientReview: { not: null } }, data: { patientReview: null } });
+      } else {
+        const { sessionValue } = await tx.patient.findUnique({ where: { id: target.id }, select: { sessionValue: true } });
+        const usesDefault = Number(appointment.value || 0) === Number(previous.sessionValue || 0);
+        await tx.appointment.updateMany({
+          where: { id: appointment.id },
+          data: { patientId: target.id, patientReview: null, ...(usesDefault ? { value: sessionValue || 0 } : {}) },
+        });
+        // O cadastro repetido que o WhatsApp criou sai de uso: inativo e sem telefone, para não ser reconhecido de novo.
+        const [appointments, records] = await Promise.all([
+          tx.appointment.count({ where: { patientId: previous.id } }),
+          tx.record.count({ where: { patientId: previous.id } }),
+        ]);
+        if (appointment.patientReview === 'new' && !appointments && !records) {
+          await tx.patient.update({ where: { id: previous.id }, data: { status: 'inactive', phone: null } });
+        }
+      }
+      return tx.appointment.findUnique({
+        where: { id: appointment.id },
+        include: {
+          patient: { select: { id: true, name: true } },
+          couple: { select: { id: true, name: true } },
+          professional: { select: { id: true, name: true, role: true } },
+        },
+      });
+    });
+    // Sessões já realizadas estavam com a cobrança esperando esta conferência.
+    for (const { id, professionalId } of reviewed) await ensureAppointmentReceivable({ id }, professionalId);
+    await logAudit(req, swapping ? 'agenda.patient_changed' : 'agenda.patient_confirmed', 'Appointment', appointment.id, {
+      patientId: target.id, ...(swapping ? { previousPatientId: previous.id } : {}), telefoneAtualizado: Boolean(savePhone),
+    });
+    res.json(updated);
+  } catch (err) {
+    console.error('Erro ao conferir paciente:', err);
+    res.status(500).json({ error: 'Erro ao conferir o paciente' });
+  }
+});
+
 router.put('/:id', async (req, res) => {
   try {
     const existing = await canAccessAppointment(req.access, req.params.id, 'agenda:manage');
@@ -350,6 +425,10 @@ router.put('/:id', async (req, res) => {
       const professionalId = await resolveProfessionalId(req.access, requestedPro, 'agenda:manage');
       if (!professionalId) return res.status(403).json({ error: 'Profissional fora da organização ou sem permissão' });
       data.professionalId = professionalId;
+    }
+    if ((data.attended === true || data.status === 'completed')
+      && (await prisma.appointment.findFirst({ where: { id: existing.id } }))?.patientReview) {
+      return res.status(409).json({ error: REVIEW_FIRST });
     }
     const refError = await validateAppointmentRefs(req.access, data);
     if (refError) return res.status(404).json({ error: refError });
@@ -444,6 +523,7 @@ router.post('/:id/attend', async (req, res) => {
   try {
     const apt = await assertAppointmentOwnership(req.access, req.params.id, 'agenda:manage');
     if (!apt) return res.status(404).json({ error: 'Consulta não encontrada' });
+    if (apt.patientReview) return res.status(409).json({ error: REVIEW_FIRST });
     const fullApt = await prisma.appointment.findFirst({
       where: { id: req.params.id },
       include: { patient: true },
@@ -473,6 +553,7 @@ router.post('/:id/miss', async (req, res) => {
     const charge = req.body?.charge !== false; // default true
     const apt = await assertAppointmentOwnership(req.access, req.params.id, 'agenda:manage');
     if (!apt) return res.status(404).json({ error: 'Consulta não encontrada' });
+    if (charge && apt.patientReview) return res.status(409).json({ error: REVIEW_FIRST });
 
     await prisma.appointment.update({
       where: { id: req.params.id },

@@ -91,6 +91,7 @@ export function TeamDayView({ date, appointments, professionals, businessHours, 
                                 ? <Video className="h-3 w-3" aria-label="Online" />
                                 : <MapPin className="h-3 w-3" aria-label="Presencial" />)}
                             </span>
+                            {apt.patientReview && <span className="block text-xs font-medium text-amber-700 dark:text-amber-400">Conferir paciente</span>}
                           </button>
                         );
                       })}

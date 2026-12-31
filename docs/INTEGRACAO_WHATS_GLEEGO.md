@@ -7,7 +7,7 @@ O Whats Gleego consulta e agenda chamando a API do Psico Gleego. Quem decide o q
 | Tipo | Para quem | O que faz |
 | --- | --- | --- |
 | Agente (`agente`) | Agente de IA que atende no WhatsApp | Vê horários livres, agenda, remarca e cancela |
-| Usuário (`usuario`) | Pessoa que usa o Whats Gleego | Só visualiza a agenda e os horários livres |
+| Usuário (`usuario`) | Pessoa que usa o Whats Gleego | Visualiza a agenda e os horários livres. Com **Pode agendar pelo chat**, também agenda |
 
 Cada acesso tem a própria chave e a própria lista de agendas. A chave aparece uma única vez e é guardada só como hash. Mudar a lista vale na chamada seguinte.
 
@@ -20,12 +20,12 @@ Endereço: `https://<domínio>/api/integracoes/gleego/v1`. Toda chamada leva o c
 | `GET /conexao` | ambos | |
 | `GET /horarios` | ambos | `agenda_id`, `data`, `dias` (1 a 14) |
 | `GET /agenda` | usuário | `inicio`, `fim` (até 62 dias), `agenda_id` opcional |
-| `GET /consultas` | agente | `telefone` |
-| `POST /consultas` | agente | `agenda_id`, `data`, `hora`, `telefone`, `nome`, `modalidade` (`presencial` ou `online`), `paciente_id` |
-| `POST /consultas/:id/remarcar` | agente | `telefone`, `data`, `hora` |
-| `POST /consultas/:id/cancelar` | agente | `telefone` |
-| `POST /consultas/:id/confirmar` | agente | `telefone` |
-
+| `GET /consultas` | agente ou usuário que agenda | `telefone` |
+| `GET /pacientes` | usuário que agenda | `busca` (3 letras ou mais); só pacientes das agendas liberadas |
+| `POST /consultas` | agente ou usuário que agenda | `agenda_id`, `data`, `hora`, `telefone`, `nome`, `modalidade` (`presencial` ou `online`), `paciente_id`, `novo_paciente` (`true` para outra pessoa com o mesmo telefone) |
+| `POST /consultas/:id/remarcar` | agente ou usuário que agenda | `telefone`, `data`, `hora` |
+| `POST /consultas/:id/cancelar` | agente ou usuário que agenda | `telefone` |
+| `POST /consultas/:id/confirmar` | agente ou usuário que agenda | `telefone` |
 | `POST /mensagens/retirar` | agente | |
 | `POST /mensagens/resultados` | agente | `resultados: [{ id, status, erro }]`, com `status` `enviada` ou `falhou` |
 
@@ -53,13 +53,20 @@ A clínica agenda mensagens e cria automações antes da consulta (lembrete ou p
 | `AGENDA_NAO_LIBERADA`, `SEM_PERMISSAO` | 403 | O acesso não alcança isso |
 | `HORARIO_INDISPONIVEL` | 409 | Oferecer os `horarios` da resposta |
 | `VARIOS_PACIENTES` | 409 | Perguntar para quem é e repetir com `paciente_id` |
+| `PACIENTE_NAO_CADASTRADO` | 409 | O acesso só agenda para quem já está cadastrado |
 | `AGUARDA_APROVACAO` | 409 | A clínica precisa aprovar antes de confirmar |
 | `NOME_OBRIGATORIO` | 400 | Pedir o nome; o paciente será cadastrado |
 | `CONSULTA_NAO_ENCONTRADA` | 404 | Consulta inexistente, passada ou de outro telefone |
 
+## Quem é o paciente
+
+- Por padrão, o acesso só agenda para paciente já cadastrado (`pode_cadastrar: false` em `/conexao`). Cadastrar pelo WhatsApp depende de **Pode cadastrar paciente novo**, ligado por acesso.
+- O paciente é reconhecido pelo telefone da conversa. A equipe também pode escolher outro pelo nome, para quem mudou de número; o agente de IA não.
+- A consulta fica **para conferir** quando o cadastro é novo, o nome informado difere do cadastro ou o telefone não é o do paciente. Até alguém da clínica confirmar na agenda, ela não gera cobrança nem recebe prontuário.
+
 ## Regras
 
 - Horários livres seguem o expediente, os dias e a duração das configurações da clínica. Consultas e bloqueios ocupam o horário inteiro.
-- Se a clínica exige aprovação, a consulta entra como `pending_approval` e a resposta traz `aguarda_aprovacao: true`.
+- Se a clínica exige aprovação, a consulta marcada pelo agente entra como `pending_approval` e a resposta traz `aguarda_aprovacao: true`.
 - Prontuário, notas, valores e dados clínicos nunca são enviados.
 - Cada agendamento, remarcação e cancelamento vai para a auditoria e avisa o profissional.

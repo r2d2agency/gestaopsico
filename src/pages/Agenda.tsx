@@ -35,6 +35,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import PatientSearchSelect from "@/components/PatientSearchSelect";
 import { orgSettingsApi } from "@/lib/portalApi";
 import { clinicApi } from "@/lib/clinicApi";
+import { PatientCheck } from "@/components/agenda/PatientCheck";
 import { TeamDayView } from "@/components/agenda/TeamDayView";
 import { useNavigate } from "react-router-dom";
 
@@ -1018,6 +1019,15 @@ export default function Agenda() {
                   <p className="text-sm font-medium text-foreground">{viewApt.type === "couple" ? "Casal" : viewApt.type === "blocked" ? "Bloqueio" : "Individual"}</p>
                 </div>
               </div>
+              <PatientCheck
+                key={viewApt.id}
+                appointment={viewApt}
+                onChanged={(updated) => {
+                  setViewApt(updated);
+                  qc.invalidateQueries({ queryKey: ["appointments"] });
+                  qc.invalidateQueries({ queryKey: ["patients"] });
+                }}
+              />
               <div className="grid grid-cols-3 gap-4">
                 <div className="space-y-1">
                   <p className="text-xs text-muted-foreground">Data</p>
@@ -1730,6 +1740,7 @@ function DayView({ selectedDate, appointments, onAttend, onCreateAtSlot, onSelec
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
+                        {apt.patientReview && <Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-[10px] text-amber-700">Conferir paciente</Badge>}
                         <Badge variant="outline" className={cn("text-[10px]",
                           aptStatus === "scheduled" || aptStatus === "confirmed" ? "border-green-500/30 text-green-600" :
                           aptStatus === "pending" ? "border-yellow-500/30 text-yellow-600" :

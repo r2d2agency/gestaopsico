@@ -179,6 +179,15 @@ function canReadRecord(ctx, record) {
   return record.professionalId === ctx.userId || supervisedIds(ctx).includes(record.professionalId);
 }
 
+/** Quem só vê a agenda de um colega recebe horário e paciente, sem notas, valor nem contato. */
+function visibleAppointment(ctx, appointment) {
+  if (canManageAppointment(ctx, appointment) || canReadRecord(ctx, appointment)) return appointment;
+  const copy = { ...appointment };
+  for (const field of ['secretaryNote', 'value', 'paymentStatus', 'contactPhone', 'contactName', 'patientReview']) delete copy[field];
+  if (copy.type !== 'blocked') delete copy.notes;
+  return copy;
+}
+
 /** Só o autor edita o prontuário; dono e supervisor apenas leem. */
 function canWriteRecord(ctx, record) {
   if (!can(ctx, 'record:write') || !sameTenant(ctx, record)) return false;
@@ -227,5 +236,6 @@ module.exports = {
   recordWhere,
   sameTenant,
   stripClinicalPatientFields,
+  visibleAppointment,
   supervisedIds,
 };

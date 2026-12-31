@@ -97,6 +97,8 @@ model GleegoAccess {
   kind             String       @db.VarChar(10)
   professionalIds  String[]     @default([]) @map("professional_ids")
   showPatientNames Boolean      @default(false) @map("show_patient_names")
+  canBook          Boolean      @default(false) @map("can_book")
+  canRegister      Boolean      @default(false) @map("can_register")
   keyHash          String       @unique @map("key_hash") @db.VarChar(64)
   keyPrefix        String       @map("key_prefix") @db.VarChar(16)
   lastUsedAt       DateTime?    @map("last_used_at")
@@ -434,6 +436,11 @@ model Appointment {
   importBatch     ImportBatch? @relation(fields: [importBatchId], references: [id])
   notes          String?
   secretaryNote  String?        @map("secretary_note")
+  contactPhone   String?        @map("contact_phone") @db.VarChar(20)
+  contactName    String?        @map("contact_name") @db.VarChar(255)
+  /// Paciente a conferir: new (cadastro criado pelo WhatsApp), name (nome informado
+  /// diferente do cadastro) ou phone (paciente escolhido por nome, em conversa de outro telefone).
+  patientReview  String?        @map("patient_review") @db.VarChar(10)
   createdAt      DateTime       @default(now()) @map("created_at")
   records        Record[]
   transcriptions Transcription[]

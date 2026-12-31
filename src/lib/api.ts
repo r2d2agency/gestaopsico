@@ -132,6 +132,8 @@ export const consultasApi = {
   get: (id: string) => apiRequest<Consulta>(`/consultas/${id}`),
   create: (data: Partial<Consulta>) => apiRequest<Consulta>("/consultas", { method: "POST", body: data }),
   update: (id: string, data: Partial<Consulta>) => apiRequest<Consulta>(`/consultas/${id}`, { method: "PUT", body: data }),
+  setPatient: (id: string, body: { patientId: string; savePhone?: boolean }) =>
+    apiRequest<Consulta>(`/consultas/${id}/paciente`, { method: "PUT", body }),
   cancel: (id: string) => apiRequest(`/consultas/${id}/cancel`, { method: "POST" }),
   attend: (id: string) => apiRequest<{ message: string; receivableCreated: boolean }>(`/consultas/${id}/attend`, { method: "POST" }),
   miss: (id: string, charge: boolean = true) =>
@@ -302,6 +304,9 @@ export interface Consulta {
   notes?: string;
   secretary_note?: string | null;
   secretaryNote?: string | null;
+  contactPhone?: string | null;
+  contactName?: string | null;
+  patientReview?: "new" | "name" | "phone" | null;
   patient?: Patient;
   recurring?: boolean;
   recurrenceFrequency?: 'weekly' | 'biweekly';
