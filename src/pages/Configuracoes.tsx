@@ -311,8 +311,8 @@ export default function Configuracoes() {
         </Card>
       </motion.div>
 
-      {/* Org Settings - visible to professionals+ */}
-      {isProfessional && (
+      {/* Dados da clínica: só o dono altera */}
+      {isAdmin && (
         <div className="flex items-end justify-end">
           <Button className="gap-2" onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending}>
             {saveMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
@@ -321,7 +321,7 @@ export default function Configuracoes() {
         </div>
       )}
 
-      {isProfessional && (
+      {isAdmin && (
       <div className="grid gap-6 md:grid-cols-2">
         {/* Identidade Visual */}
         <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}>
@@ -484,7 +484,7 @@ export default function Configuracoes() {
       )}
 
       {/* Portal do Paciente + Horários */}
-      {isProfessional && (
+      {isAdmin && (
         <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.15 }}>
           <Card>
             <CardHeader>
@@ -883,7 +883,7 @@ export default function Configuracoes() {
         </motion.div>
       )}
 
-      {isProfessional && (
+      {isAdmin && (
         <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 }}>
           <Card>
             <CardHeader>

@@ -13,12 +13,14 @@ router.use(loadAccess);
 // A gestão da equipe é uma operação da organização e não depende do modo clínico.
 router.use(requireAnyCapability('team:manage', 'clinic:manage'));
 
+/** Login de paciente (portal) e superadmin não fazem parte da equipe. */
+const staffWhere = (organizationId) => ({ organizationId, role: { notIn: ['patient', 'superadmin'] } });
+
 // GET /api/team - list users in the same organization
 router.get('/', async (req, res) => {
   try {
-    const where = {};
-    if (req.userOrgId) where.organizationId = req.userOrgId;
-    else return res.json({ data: [], total: 0 });
+    if (!req.userOrgId) return res.json({ data: [], total: 0 });
+    const where = staffWhere(req.userOrgId);
 
     const [data, total] = await Promise.all([
       prisma.user.findMany({
@@ -41,6 +43,8 @@ router.get('/', async (req, res) => {
         const member = clinicMemberships[0] || null;
         return {
           ...user,
+          // Vínculo suspenso também impede a entrada: mostra um estado só.
+          status: member && member.status !== 'active' ? 'inactive' : user.status,
           memberId: member?.id || null,
           memberStatus: member?.status || null,
           isSupervisor: Boolean(member?.isSupervisor),
@@ -85,9 +89,9 @@ router.post('/', async (req, res) => {
     const org = await prisma.organization.findUnique({ where: { id: req.userOrgId } });
     if (!org) return res.status(404).json({ error: 'Organização não encontrada' });
 
-    const userCount = await prisma.user.count({ where: { organizationId: req.userOrgId } });
+    const userCount = await prisma.user.count({ where: staffWhere(req.userOrgId) });
     if (userCount >= org.maxUsers) {
-      return res.status(400).json({ error: `Limite de ${org.maxUsers} usuários atingido. Faça upgrade do plano.` });
+      return res.status(400).json({ error: `Limite de ${org.maxUsers} pessoas na equipe atingido. Faça upgrade do plano.` });
     }
 
     const passwordHash = await bcrypt.hash(password, 10);
@@ -126,7 +130,7 @@ router.patch('/:id/password', async (req, res) => {
       return res.status(400).json({ error: 'A senha deve ter ao menos 6 caracteres' });
     }
     const target = await prisma.user.findFirst({
-      where: { id: req.params.id, organizationId: req.access.organizationId },
+      where: { id: req.params.id, ...staffWhere(req.access.organizationId) },
       select: { id: true, name: true, email: true },
     });
     if (!target) return res.status(404).json({ error: 'Usuário não encontrado' });
@@ -149,7 +153,7 @@ router.patch('/:id/role', async (req, res) => {
       return res.status(400).json({ error: 'Você não pode alterar o próprio perfil' });
     }
     const target = await prisma.user.findFirst({
-      where: { id: req.params.id, organizationId: req.access.organizationId, role: { notIn: ['superadmin', 'patient'] } },
+      where: { id: req.params.id, ...staffWhere(req.access.organizationId) },
       select: { id: true, role: true },
     });
     if (!target) return res.status(404).json({ error: 'Usuário não encontrado' });
@@ -181,7 +185,7 @@ router.patch('/:id/status', async (req, res) => {
       return res.status(400).json({ error: 'Status inválido' });
     }
     const existing = await prisma.user.findFirst({
-      where: { id: req.params.id, organizationId: req.access.organizationId },
+      where: { id: req.params.id, ...staffWhere(req.access.organizationId) },
       select: { id: true },
     });
     if (!existing) return res.status(404).json({ error: 'Usuário não encontrado' });

@@ -2,11 +2,13 @@ const express = require('express');
 
 const { authMiddleware } = require('../middleware/auth');
 const { superadminGuard } = require('../middleware/adminGuard');
+const { loadAccess, requireCapability } = require('../middleware/access');
 
 const router = express.Router();
 const prisma = require('../db');
 
 router.use(authMiddleware);
+router.use(loadAccess, requireCapability('record:read')); // só psicólogos e o dono
 
 // Middleware para carregar dados do usuário após autenticação
 router.use(async (req, res, next) => {
@@ -226,8 +228,10 @@ router.post('/chats', async (req, res) => {
 // GET /api/ai/chats/:id/messages
 router.get('/chats/:id/messages', async (req, res) => {
   try {
+    const chat = await prisma.aiChat.findFirst({ where: { id: req.params.id, userId: req.user.id }, select: { id: true } });
+    if (!chat) return res.status(404).json({ error: 'Conversa não encontrada' });
     const messages = await prisma.aiChatMessage.findMany({
-      where: { chatId: req.params.id },
+      where: { chatId: chat.id },
       orderBy: { createdAt: 'asc' },
     });
     res.json(messages);

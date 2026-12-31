@@ -46,6 +46,7 @@ router.post('/promote-by-email', authMiddleware, async (req, res) => {
 
     const targetUser = await prisma.user.findUnique({ where: { email } });
     if (!targetUser) return res.status(404).json({ error: 'Usuário não encontrado' });
+    if (targetUser.role === 'patient') return res.status(400).json({ error: 'Este é o login de um paciente' });
 
     const updated = await prisma.user.update({
       where: { id: targetUser.id },

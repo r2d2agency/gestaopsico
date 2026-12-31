@@ -299,7 +299,16 @@ export interface AvailabilityResponse {
   date: string;
 }
 
+export interface PortalAccess {
+  email: string;
+  status: "active" | "inactive";
+}
+
 export const patientPortalApi = {
+  getAccess: (patientId: string) =>
+    apiRequest<{ access: PortalAccess | null }>(`/patient-portal/access/${patientId}`),
+  updateAccess: (patientId: string, data: { password?: string; status?: PortalAccess["status"] }) =>
+    apiRequest<{ access: PortalAccess }>(`/patient-portal/access/${patientId}`, { method: "PATCH", body: data }),
   createAccess: (data: { patientId: string; email: string; password: string }) =>
     apiRequest("/patient-portal/create-access", { method: "POST", body: data }),
   dashboard: () =>

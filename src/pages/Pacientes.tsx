@@ -27,9 +27,10 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/hooks/use-toast";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { patientPortalApi, orgSettingsApi } from "@/lib/portalApi";
+import { orgSettingsApi } from "@/lib/portalApi";
 import { apiRequest, pacientesApi, type Patient } from "@/lib/api";
 import { useNavigate } from "react-router-dom";
+import PortalAccessDialog from "@/components/PortalAccessDialog";
 import { useAuth } from "@/contexts/AuthContext";
 
 // CPF validation (client-side)
@@ -102,10 +103,7 @@ export default function Pacientes() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
-  const [accessOpen, setAccessOpen] = useState(false);
   const [accessPatient, setAccessPatient] = useState<Patient | null>(null);
-  const [accessEmail, setAccessEmail] = useState("");
-  const [accessPassword, setAccessPassword] = useState("");
   const [billingOpen, setBillingOpen] = useState(false);
   const [billingPatient, setBillingPatient] = useState<Patient | null>(null);
   const [form, setForm] = useState<Partial<Patient>>(emptyForm());
@@ -123,16 +121,6 @@ export default function Pacientes() {
   const createPatient = useCreatePatient();
   const updatePatient = useUpdatePatient();
   const deletePatient = useDeletePatient();
-
-  const createAccessMutation = useMutation({
-    mutationFn: (data: { patientId: string; email: string; password: string }) =>
-      patientPortalApi.createAccess(data),
-    onSuccess: () => {
-      toast({ title: "Acesso criado!", description: "O paciente já pode acessar o portal." });
-      setAccessOpen(false);
-    },
-    onError: (err: Error) => toast({ title: "Erro", description: err.message, variant: "destructive" }),
-  });
 
   const set = (field: string, value: any) =>
     setForm(prev => ({ ...prev, [field]: value }));
@@ -250,13 +238,6 @@ export default function Pacientes() {
     if (deleteId) {
       deletePatient.mutate(deleteId, { onSuccess: () => setDeleteId(null) });
     }
-  };
-
-  const openAccess = (p: Patient) => {
-    setAccessPatient(p);
-    setAccessEmail(p.email || "");
-    setAccessPassword("");
-    setAccessOpen(true);
   };
 
   const openBilling = (p: Patient) => {
@@ -406,8 +387,8 @@ export default function Pacientes() {
                         <DropdownMenuItem onClick={() => openEdit(p)}>
                           <Edit className="w-4 h-4 mr-2" />Editar
                         </DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => openAccess(p)}>
-                          <Key className="w-4 h-4 mr-2" />Criar Acesso ao Portal
+                        <DropdownMenuItem onClick={() => setAccessPatient(p)}>
+                          <Key className="w-4 h-4 mr-2" />Acesso ao portal
                         </DropdownMenuItem>
                         <DropdownMenuItem onClick={() => openBilling(p)}>
                           <DollarSign className="w-4 h-4 mr-2" />Cobrança
@@ -681,59 +662,9 @@ export default function Pacientes() {
         </DialogContent>
       </Dialog>
 
-      {/* Patient Access Dialog */}
-      <Dialog open={accessOpen} onOpenChange={setAccessOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Criar Acesso ao Portal</DialogTitle>
-            <DialogDescription>
-              Defina e-mail e senha para {accessPatient?.name} acessar o portal do paciente
-            </DialogDescription>
-          </DialogHeader>
-          <form
-            className="space-y-4 py-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!accessPatient || !accessEmail || accessPassword.length < 6) {
-                toast({ title: "Preencha e-mail e senha (mín. 6 caracteres)", variant: "destructive" });
-                return;
-              }
-              createAccessMutation.mutate({
-                patientId: accessPatient.id,
-                email: accessEmail,
-                password: accessPassword,
-              });
-            }}
-          >
-            <div className="p-3 bg-muted/50 rounded-lg">
-              <Label className="text-xs text-muted-foreground">Link do Portal</Label>
-              <div className="flex items-center gap-2 mt-1">
-                <Input readOnly value={portalUrl} className="text-xs" />
-                <Button type="button" variant="outline" size="sm" onClick={() => {
-                  navigator.clipboard.writeText(portalUrl);
-                  toast({ title: "Link copiado!" });
-                }}>
-                  <Copy className="w-3.5 h-3.5" />
-                </Button>
-              </div>
-            </div>
-            <div>
-              <Label>E-mail de Login</Label>
-              <Input type="email" value={accessEmail} onChange={e => setAccessEmail(e.target.value)} placeholder="paciente@email.com" autoComplete="username" />
-            </div>
-            <div>
-              <Label>Senha</Label>
-              <Input type="password" value={accessPassword} onChange={e => setAccessPassword(e.target.value)} placeholder="Mínimo 6 caracteres" autoComplete="new-password" />
-            </div>
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setAccessOpen(false)}>Cancelar</Button>
-              <Button type="submit" disabled={createAccessMutation.isPending}>
-                {createAccessMutation.isPending ? "Criando..." : "Criar Acesso"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      {accessPatient && (
+        <PortalAccessDialog patient={accessPatient} portalUrl={portalUrl} onClose={() => setAccessPatient(null)} />
+      )}
 
       {/* Billing & Notification Dialog */}
       <Dialog open={billingOpen} onOpenChange={setBillingOpen}>

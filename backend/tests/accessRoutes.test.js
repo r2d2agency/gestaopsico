@@ -1,0 +1,263 @@
+/** Quem entra onde: rotas reais com um banco em memória, duas clínicas (A e B). */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('node:http');
+
+const db = {};
+let seq = 0;
+const LINKS = {
+  user: { organization: ['organization', 'organizationId'] },
+  couple: { patient1: ['patient', 'patient1Id'], patient2: ['patient', 'patient2Id'], professional: ['user', 'professionalId'] },
+  clinicMember: { user: ['user', 'userId'] },
+};
+const MANY = { patient: { clinicLinks: ['patientClinicLink', 'patientId'] }, user: { clinicMemberships: ['clinicMember', 'userId'] }, couple: { records: ['record', 'coupleId'], appointments: ['appointment', 'coupleId'] } };
+const rows = (model) => (db[model] ||= []);
+
+function matches(model, row, where = {}) {
+  return Object.entries(where || {}).every(([key, cond]) => {
+    if (cond === undefined) return true;
+    if (key === 'OR') return cond.some((w) => matches(model, row, w));
+    if (key === 'AND') return cond.every((w) => matches(model, row, w));
+    if (key.includes('_')) return matches(model, row, cond);
+    const many = MANY[model]?.[key];
+    if (many) {
+      const hit = (w) => rows(many[0]).some((c) => c[many[1]] === row.id && matches(many[0], c, w));
+      return cond.some ? hit(cond.some) : !hit(cond.none);
+    }
+    const one = LINKS[model]?.[key];
+    if (one) { const t = rows(one[0]).find((r) => r.id === row[one[1]]); return Boolean(t) && matches(one[0], t, cond); }
+    const value = row[key] ?? null;
+    if (cond === null || typeof cond !== 'object') return value === cond;
+    if ('in' in cond) return cond.in.includes(value);
+    if ('notIn' in cond) return !cond.notIn.includes(value);
+    if ('not' in cond) return value !== cond.not;
+    throw new Error(`filtro ${key} sem suporte no teste`);
+  });
+}
+function view(model, row, { include, select } = {}) {
+  if (!row) return null;
+  const out = select ? {} : { ...row };
+  for (const [key, opts] of Object.entries(include || select || {})) {
+    if (!opts) continue;
+    const one = LINKS[model]?.[key]; const many = MANY[model]?.[key]; const args = opts === true ? {} : opts;
+    if (one) out[key] = view(one[0], rows(one[0]).find((r) => r.id === row[one[1]]), args);
+    else if (many) out[key] = rows(many[0]).filter((r) => r[many[1]] === row.id && matches(many[0], r, args.where)).map((r) => view(many[0], r, args));
+    else out[key] = row[key] ?? null;
+  }
+  return out;
+}
+const table = (model) => {
+  const find = (where) => rows(model).find((r) => matches(model, r, where));
+  return {
+    findMany: async ({ where, ...a } = {}) => rows(model).filter((r) => matches(model, r, where)).map((r) => view(model, r, a)),
+    findFirst: async ({ where, ...a } = {}) => view(model, find(where), a),
+    findUnique: async ({ where, ...a }) => view(model, find(where), a),
+    count: async ({ where } = {}) => rows(model).filter((r) => matches(model, r, where)).length,
+    create: async ({ data, ...a }) => { const row = { id: `${model}-${seq += 1}`, ...data }; rows(model).push(row); return view(model, row, a); },
+    update: async ({ where, data, ...a }) => { const row = find(where); Object.assign(row, data); return view(model, row, a); },
+    updateMany: async ({ where, data }) => { const hit = rows(model).filter((r) => matches(model, r, where)); hit.forEach((r) => Object.assign(r, data)); return { count: hit.length }; },
+    upsert: async ({ where, create, update, ...a }) => {
+      const row = find(where); if (row) { Object.assign(row, update); return view(model, row, a); }
+      const fresh = { id: `${model}-${seq += 1}`, ...create }; rows(model).push(fresh); return view(model, fresh, a);
+    },
+    delete: async ({ where }) => { db[model] = rows(model).filter((r) => !matches(model, r, where)); },
+  };
+};
+const tables = {};
+const prisma = new Proxy({}, {
+  get: (_, key) => (key === '$transaction' ? (fn) => fn(prisma) : typeof key === 'string' ? (tables[key] ||= table(key)) : undefined),
+});
+require.cache[require.resolve('../src/db')] = { exports: prisma };
+
+const express = require('express');
+const { generateToken } = require('../src/middleware/auth');
+
+const app = express();
+app.use(express.json());
+const routes = {
+  auth: 'auth', team: 'team', clinic: 'clinic', settings: 'settings', org: 'orgSettings', casais: 'couples', portal: 'patientPortal', ai: 'aiAgents',
+  tele: 'telehealth', tests: 'tests', admin: 'admin', eventos: 'events', recursos: 'resources', pacientes: 'patients', prontuarios: 'records',
+};
+for (const [path, file] of Object.entries(routes)) app.use(`/${path}`, require(`../src/routes/${file}`));
+const server = http.createServer(app);
+
+async function call(user, method, path, body) {
+  const res = await fetch(`http://127.0.0.1:${server.address().port}${path}`, {
+    method,
+    headers: { 'Content-Type': 'application/json', ...(user ? { Authorization: `Bearer ${generateToken(user)}` } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  return { status: res.status, body: await res.json() };
+}
+
+test.before(() => new Promise((resolve) => { server.listen(0, resolve); }));
+test.after(() => server.close());
+test.beforeEach(() => {
+  for (const key of Object.keys(db)) delete db[key];
+  db.organization = ['A', 'B'].map((id) => ({ id, name: id, status: 'active', mode: 'clinic', maxUsers: 6, plan: null }));
+  db.organizationSetting = [{ id: 's', organizationId: 'A', businessName: 'Clínica A' }];
+  db.user = []; db.clinicMember = [];
+  const add = (id, role, organizationId, extra = {}) => {
+    db.user.push({ id, name: id, email: `${id}@x.test`, role, status: 'active', organizationId, patientId: null, ...extra });
+    if (!['patient', 'superadmin'].includes(role)) db.clinicMember.push({ id: `m-${id}`, organizationId, userId: id, role, status: 'active', permissions: [], visibleAgendaIds: [] });
+  };
+  add('dono', 'admin', 'A'); add('psi', 'professional', 'A'); add('psi2', 'professional', 'A');
+  add('sec', 'secretary', 'A'); add('fin', 'financial', 'A');
+  add('pacUser', 'patient', 'A', { patientId: 'p1' });
+  add('donoB', 'admin', 'B'); add('super', 'superadmin', null);
+  db.patient = [['p1', 'psi', 'A'], ['p2', 'psi', 'A'], ['p3', 'psi2', 'A'], ['pB', 'donoB', 'B']]
+    .map(([id, professionalId, organizationId]) => ({ id, name: `Paciente ${id}`, cpf: '000', professionalId, organizationId }));
+  db.couple = [{ id: 'c1', professionalId: 'psi', patient1Id: 'p1', patient2Id: 'p2', name: 'Casal' }];
+  db.record = [{ id: 'r1', coupleId: 'c1', professionalId: 'psi', organizationId: 'A', content: 'texto', privateNotes: 'só meu' }];
+});
+const user = (id) => db.user.find((u) => u.id === id);
+const member = (id) => db.clinicMember.find((m) => m.userId === id);
+
+test('login de paciente não aparece na equipe nem ocupa vaga do plano', async () => {
+  const list = await call('dono', 'GET', '/team');
+  assert.deepEqual(list.body.data.map((u) => u.id).sort(), ['dono', 'fin', 'psi', 'psi2', 'sec']);
+  assert.equal(list.body.total, 5);
+  const novo = { name: 'Nova', email: 'nova@x.test', password: 'abcdef', role: 'secretary' };
+  assert.equal((await call('dono', 'POST', '/team', novo)).status, 201); // 6ª pessoa; o paciente não conta
+  assert.equal((await call('dono', 'POST', '/team', { ...novo, email: 'outra@x.test' })).status, 400);
+});
+
+test('equipe não troca senha nem status de paciente ou de superadmin', async () => {
+  user('super').organizationId = 'A';
+  for (const id of ['pacUser', 'super']) {
+    assert.equal((await call('dono', 'PATCH', `/team/${id}/password`, { password: 'abcdef' })).status, 404);
+    assert.equal((await call('dono', 'PATCH', `/team/${id}/status`, { status: 'inactive' })).status, 404);
+  }
+  assert.equal((await call('dono', 'PATCH', '/team/sec/password', { password: 'abcdef' })).status, 200);
+});
+
+test('desativar ou suspender corta todas as rotas na hora, e reativar devolve', async () => {
+  const paths = ['/auth/me', '/casais', '/org', '/settings/professionals', '/ai/chats', '/tele', '/tests/templates', '/pacientes'];
+  for (const path of paths) assert.equal((await call('psi', 'GET', path)).status, 200, path);
+
+  await call('dono', 'PATCH', '/clinic/members/m-psi/status', { status: 'suspended' });
+  for (const path of paths) assert.equal((await call('psi', 'GET', path)).status, 403, path);
+  assert.equal((await call('dono', 'GET', '/team')).body.data.find((u) => u.id === 'psi').status, 'inactive');
+
+  await call('dono', 'PATCH', '/team/psi/status', { status: 'active' });
+  assert.equal(member('psi').status, 'active');
+  assert.equal((await call('psi', 'GET', '/casais')).status, 200);
+
+  await call('dono', 'PATCH', '/team/psi/status', { status: 'inactive' });
+  assert.equal((await call('psi', 'GET', '/casais')).status, 403);
+  db.organization[0].status = 'suspended';
+  assert.equal((await call('sec', 'GET', '/org')).status, 403);
+  assert.equal((await call('pacUser', 'GET', '/tests/my')).status, 403);
+});
+
+test('login recusa quem está suspenso na clínica', async () => {
+  await call('dono', 'PATCH', '/team/sec/password', { password: 'abcdef' });
+  const login = () => call(null, 'POST', '/auth/login', { email: 'sec@x.test', password: 'abcdef' });
+  assert.equal((await login()).status, 200);
+  member('sec').status = 'suspended';
+  assert.equal((await login()).status, 403);
+});
+
+test('só o dono altera os dados da clínica; os outros leem', async () => {
+  for (const id of ['psi', 'sec', 'fin', 'pacUser']) {
+    assert.equal((await call(id, 'PUT', '/org', { businessName: 'X' })).status, 403, id);
+    assert.equal((await call(id, 'GET', '/org')).body.businessName, 'Clínica A');
+  }
+  assert.equal((await call('dono', 'PUT', '/org', { businessName: 'Nova' })).body.businessName, 'Nova');
+});
+
+test('lista de profissionais traz só quem atende, sem e-mail, e paciente não a vê', async () => {
+  db.user.push({ id: 'legado', name: 'legado', role: 'professional', status: 'active', organizationId: 'A' });
+  const list = await call('sec', 'GET', '/settings/professionals');
+  assert.deepEqual(list.body.map((p) => p.id).sort(), ['dono', 'legado', 'psi', 'psi2']);
+  assert.equal('email' in list.body[0], false);
+  assert.equal((await call('pacUser', 'GET', '/settings/professionals')).status, 403);
+});
+
+test('paciente e secretária não entram nas ferramentas do psicólogo', async () => {
+  for (const id of ['pacUser', 'sec']) {
+    for (const path of ['/ai/chats', '/tele', '/tests/templates', '/eventos', '/recursos']) assert.equal((await call(id, 'GET', path)).status, 403, `${id} ${path}`);
+  }
+  assert.equal((await call('pacUser', 'GET', '/tests/my')).status, 200);
+  assert.equal((await call('pacUser', 'GET', '/casais')).status, 403);
+});
+
+test('casais: dono e secretária veem todos por nome; psicólogo só os seus', async () => {
+  for (const id of ['dono', 'sec', 'psi']) {
+    const [couple] = (await call(id, 'GET', '/casais')).body;
+    assert.deepEqual(couple.patient1, { id: 'p1', name: 'Paciente p1' });
+  }
+  assert.deepEqual((await call('psi2', 'GET', '/casais')).body, []);
+  assert.deepEqual((await call('donoB', 'GET', '/casais')).body, []);
+  for (const id of ['psi2', 'donoB']) {
+    assert.equal((await call(id, 'GET', '/casais/c1')).status, 404);
+    assert.equal((await call(id, 'PUT', '/casais/c1', { name: 'x' })).status, 404);
+    assert.equal((await call(id, 'DELETE', '/casais/c1')).status, 404);
+    assert.deepEqual((await call(id, 'GET', '/casais/c1/prontuarios')).body, []);
+  }
+  assert.equal((await call('sec', 'GET', '/casais/c1')).status, 403);
+  assert.equal((await call('sec', 'GET', '/casais/c1/prontuarios')).status, 403);
+  assert.equal((await call('dono', 'GET', '/casais/c1')).body.records[0].privateNotes, null);
+  assert.equal((await call('psi', 'GET', '/casais/c1/prontuarios')).body[0].privateNotes, 'só meu');
+});
+
+test('casal só com pacientes desta clínica; o dono cadastra para quem atende', async () => {
+  const create = (id, patient1Id, patient2Id) => call(id, 'POST', '/casais', { patient1Id, patient2Id });
+  assert.equal((await create('psi', 'p1', 'pB')).status, 404);
+  assert.equal((await create('psi', 'p1', 'p3')).status, 404); // paciente do colega
+  assert.equal((await create('psi', 'p1', 'p1')).status, 400);
+  assert.equal((await create('sec', 'p1', 'p2')).status, 403);
+  assert.equal((await call('psi', 'PUT', '/casais/c1', { patient2Id: 'pB' })).status, 404);
+  assert.equal((await create('psi', 'p1', 'p2')).body.professionalId, 'psi');
+  assert.equal((await create('dono', 'p3', 'p1')).body.professionalId, 'psi2');
+  assert.equal((await call('dono', 'PUT', '/casais/c1', { name: 'Novo nome' })).body.name, 'Novo nome');
+  // Casal antigo com paciente de fora: sem o cadastro dele.
+  db.couple.push({ id: 'velho', professionalId: 'psi', patient1Id: 'p1', patient2Id: 'pB' });
+  assert.deepEqual((await call('psi', 'GET', '/casais/velho')).body.patient2, { id: 'pB', name: 'Paciente pB' });
+  assert.equal((await call('psi2', 'POST', '/prontuarios', { coupleId: 'c1', content: 'x' })).status, 404);
+});
+
+test('acesso do portal: só para paciente que a pessoa atende, na própria clínica', async () => {
+  const body = { patientId: 'pB', email: 'x@x.test', password: 'abcdef' };
+  for (const id of ['dono', 'sec', 'psi']) assert.equal((await call(id, 'POST', '/portal/create-access', body)).status, 404, id);
+  assert.equal((await call('psi', 'POST', '/portal/create-access', { ...body, patientId: 'p3' })).status, 404);
+  assert.equal((await call('fin', 'POST', '/portal/create-access', { ...body, patientId: 'p3' })).status, 403);
+
+  assert.equal((await call('sec', 'POST', '/portal/create-access', { ...body, patientId: 'p3', email: ' Novo@X.test ' })).status, 201);
+  const created = db.user.find((u) => u.patientId === 'p3');
+  assert.deepEqual([created.email, created.role, created.organizationId], ['novo@x.test', 'patient', 'A']);
+  assert.deepEqual((await call('sec', 'GET', '/portal/access/p3')).body.access, { email: 'novo@x.test', status: 'active' });
+  assert.equal((await call('sec', 'GET', '/portal/access/p2')).body.access, null);
+});
+
+test('acesso do portal: troca a senha, bloqueia e libera', async () => {
+  assert.equal((await call('donoB', 'PATCH', '/portal/access/p1', { status: 'inactive' })).status, 404);
+  assert.equal((await call('psi2', 'PATCH', '/portal/access/p1', { password: 'abcdef' })).status, 404);
+  assert.equal((await call('sec', 'PATCH', '/portal/access/p1', { password: '123' })).status, 400);
+  assert.equal((await call('sec', 'PATCH', '/portal/access/p1', { password: 'abcdef' })).status, 200);
+  const login = () => call(null, 'POST', '/auth/login', { email: 'pacUser@x.test', password: 'abcdef' });
+  assert.equal((await login()).status, 200);
+  await call('sec', 'PATCH', '/portal/access/p1', { status: 'inactive' });
+  assert.equal((await login()).status, 403);
+  assert.equal((await call('pacUser', 'GET', '/tests/my')).status, 403);
+  await call('sec', 'PATCH', '/portal/access/p1', { status: 'active' });
+  assert.equal((await call('pacUser', 'GET', '/tests/my')).status, 200);
+});
+
+test('conversa de IA e teleatendimento são só de quem criou', async () => {
+  db.aiChat = [{ id: 'chat', userId: 'donoB' }]; db.aiChatMessage = [{ id: 'm', chatId: 'chat', content: 'clínico' }];
+  db.telehealthSession = [{ id: 't', professionalId: 'donoB', status: 'waiting' }];
+  assert.equal((await call('psi', 'GET', '/ai/chats/chat/messages')).status, 404);
+  assert.equal((await call('donoB', 'GET', '/ai/chats/chat/messages')).body.length, 1);
+  assert.equal((await call('psi', 'POST', '/tele/t/start')).status, 404);
+  assert.equal(db.telehealthSession[0].status, 'waiting');
+  assert.equal((await call('donoB', 'POST', '/tele/t/start')).status, 200);
+  assert.equal((await call('psi', 'POST', '/tele', { patientId: 'pB' })).status, 404);
+  assert.equal((await call('psi', 'POST', '/tele', { coupleId: 'c1', patientId: 'p1' })).status, 200);
+});
+
+test('superadmin não transforma login de paciente em conta da equipe', async () => {
+  assert.equal((await call('super', 'PATCH', '/admin/users/pacUser/role', { role: 'admin' })).status, 400);
+  assert.equal((await call('super', 'PATCH', '/admin/users/psi/role', { role: 'patient' })).status, 400);
+  assert.equal(user('pacUser').role, 'patient');
+});

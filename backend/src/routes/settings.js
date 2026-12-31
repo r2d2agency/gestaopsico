@@ -2,37 +2,34 @@ const express = require('express');
 
 const { authMiddleware } = require('../middleware/auth');
 const { superadminGuard } = require('../middleware/adminGuard');
+const { loadAccess, requireCapability } = require('../middleware/access');
+const { CLINICIAN_ROLES } = require('../permissions');
 
 const router = express.Router();
 const prisma = require('../db');
 
-// Professionals list endpoint - accessible to secretary/admin without superadmin guard
-router.get('/professionals', authMiddleware, async (req, res) => {
+// GET /api/settings/professionals - quem atende na clínica (agenda e cadastro de pacientes)
+router.get('/professionals', authMiddleware, loadAccess, requireCapability('agenda:read'), async (req, res) => {
   try {
-    const user = await prisma.user.findUnique({ where: { id: req.userId }, select: { organizationId: true, role: true } });
-    if (!user?.organizationId) return res.json([]);
-
-    const clinicMembers = await prisma.clinicMember.findMany({
-      where: { organizationId: user.organizationId, status: 'active' },
-      select: { userId: true },
-    });
-    const memberIds = clinicMembers.map((m) => m.userId);
-
+    const { organizationId } = req.access;
+    if (!organizationId) return res.json([]);
+    const membership = { organizationId, status: 'active' };
     const professionals = await prisma.user.findMany({
       where: {
-        organizationId: user.organizationId,
+        organizationId,
         status: 'active',
         OR: [
-          { role: { in: ['professional', 'psychologist', 'admin'] } },
-          { id: { in: memberIds } },
+          { clinicMemberships: { some: { ...membership, role: { in: CLINICIAN_ROLES } } } },
+          // Contas antigas que ainda não têm vínculo.
+          { role: { in: ['professional', 'psychologist', 'supervisor', 'admin'] }, clinicMemberships: { none: { organizationId } } },
         ],
       },
-      select: { id: true, name: true, email: true, role: true },
-      orderBy: { name: 'asc' }
+      select: { id: true, name: true, role: true },
+      orderBy: { name: 'asc' },
     });
     res.json(professionals);
   } catch (err) {
-    res.status(500).json({ error: 'Erro ao listar profissionais' });
+    res.status(500).json({ error: 'Erro ao listar profissionais', details: err.message });
   }
 });
 

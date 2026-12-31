@@ -2,7 +2,7 @@ const express = require('express');
 
 const { authMiddleware } = require('../middleware/auth');
 const { loadAccess, requireScope } = require('../middleware/access');
-const { canAccessPatient, canAccessRecord } = require('../services/accessService');
+const { canAccessCouple, canAccessPatient, canAccessRecord } = require('../services/accessService');
 const tenant = require('../tenant');
 
 const RECORD_FIELDS = [
@@ -206,6 +206,9 @@ router.post('/', requireScope('private', 'clinic'), async (req, res) => {
     if (req.access.organizationId) data.organizationId = req.access.organizationId;
     if (data.patientId && !(await canAccessPatient(req.access, data.patientId, 'patient:read'))) {
       return res.status(404).json({ error: 'Paciente não encontrado nesta clínica' });
+    }
+    if (data.coupleId && !(await canAccessCouple(req.access, data.coupleId))) {
+      return res.status(404).json({ error: 'Casal não encontrado nesta clínica' });
     }
     if (data.appointmentId) {
       const appointment = await prisma.appointment.findFirst({

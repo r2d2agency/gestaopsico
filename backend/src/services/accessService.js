@@ -97,8 +97,15 @@ function createAccessService(prisma = defaultPrisma) {
     return check(context, record) ? record : null;
   }
 
+  async function canAccessCouple(context, coupleId) {
+    const where = tenant.coupleWhere(context);
+    if (!coupleId || !where) return null;
+    return prisma.couple.findFirst({ where: { id: coupleId, ...where }, select: { id: true, professionalId: true } });
+  }
+
   return {
     canAccessAppointment,
+    canAccessCouple,
     canAccessPatient,
     canAccessRecord,
     resolveProfessionalId,

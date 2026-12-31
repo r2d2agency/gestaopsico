@@ -306,17 +306,17 @@ export default function AdminUsers() {
                   <Button variant="ghost" size="icon"><MoreHorizontal className="w-4 h-4" /></Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  {user.role !== "superadmin" && (
+                  {!["superadmin", "patient"].includes(user.role) && (
                     <DropdownMenuItem className="gap-2" onClick={() => changeRole.mutate({ id: user.id, role: "superadmin" })}>
                       <Crown className="w-4 h-4" /> Promover a Superadmin
                     </DropdownMenuItem>
                   )}
-                  {user.role !== "admin" && (
+                  {!["admin", "patient"].includes(user.role) && (
                     <DropdownMenuItem className="gap-2" onClick={() => changeRole.mutate({ id: user.id, role: "admin" })}>
                       <ShieldCheck className="w-4 h-4" /> Tornar Administrador
                     </DropdownMenuItem>
                   )}
-                  {user.role !== "professional" && (
+                  {!["professional", "patient"].includes(user.role) && (
                     <DropdownMenuItem className="gap-2" onClick={() => changeRole.mutate({ id: user.id, role: "professional" })}>
                       <Shield className="w-4 h-4" /> Tornar Profissional
                     </DropdownMenuItem>

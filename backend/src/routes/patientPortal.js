@@ -2,7 +2,10 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 
 const fs = require('fs');
-const { authMiddleware, generateToken } = require('../middleware/auth');
+const { authMiddleware } = require('../middleware/auth');
+const { loadAccess, requireCapability } = require('../middleware/access');
+const { canAccessPatient } = require('../services/accessService');
+const { logAudit } = require('../services/auditService');
 const { getStoredAudioPath, decodeHeaderValue } = require('../utils/messageAudio');
 
 const router = express.Router();
@@ -45,50 +48,93 @@ function decodeLegacyAudioContent(content) {
   return normalized ? Buffer.from(normalized, 'base64') : null;
 }
 
-// POST /api/patient-portal/create-access - professional creates patient login
-router.post('/create-access', authMiddleware, async (req, res) => {
+// Acesso do paciente ao portal: gerido pela equipe na tela Pacientes.
+const canManageAccess = [authMiddleware, loadAccess, requireCapability('patient:manage')];
+const ACCESS_FIELDS = { id: true, name: true, email: true, role: true, status: true };
+
+// POST /api/patient-portal/create-access - cria o login do paciente
+router.post('/create-access', canManageAccess, async (req, res) => {
   try {
-    const { patientId, email, password } = req.body;
+    const { patientId, password } = req.body;
+    const email = req.body.email?.trim()?.toLowerCase();
     if (!patientId || !email || !password) {
       return res.status(400).json({ error: 'patientId, email e senha são obrigatórios' });
     }
-
-    // Verify access to this patient
-    const requester = await prisma.user.findUnique({ where: { id: req.userId }, select: { role: true, organizationId: true } });
-    const patientWhere = { id: patientId };
-    if (!['superadmin', 'admin', 'secretary', 'secretary_financial'].includes(requester?.role)) {
-      patientWhere.professionalId = req.userId;
+    if (String(password).length < 6) {
+      return res.status(400).json({ error: 'A senha deve ter ao menos 6 caracteres' });
     }
-    const patient = await prisma.patient.findFirst({ where: patientWhere });
-    if (!patient) return res.status(404).json({ error: 'Paciente não encontrado' });
-
-    // Check if patient already has a user account
-    const existing = await prisma.user.findFirst({
-      where: { patientId }
-    });
+    if (!(await canAccessPatient(req.access, patientId, 'patient:manage'))) {
+      return res.status(404).json({ error: 'Paciente não encontrado' });
+    }
+    const existing = await prisma.user.findFirst({ where: { patientId }, select: { id: true } });
     if (existing) return res.status(409).json({ error: 'Paciente já possui acesso ao portal' });
-
-    // Check if email is taken
-    const emailTaken = await prisma.user.findUnique({ where: { email: email.toLowerCase() } });
+    const emailTaken = await prisma.user.findUnique({ where: { email }, select: { id: true } });
     if (emailTaken) return res.status(409).json({ error: 'Email já em uso' });
 
-    const passwordHash = await bcrypt.hash(password, 10);
+    const patient = await prisma.patient.findUnique({ where: { id: patientId }, select: { name: true } });
     const user = await prisma.user.create({
       data: {
         name: patient.name,
-        email: email.toLowerCase(),
-        passwordHash,
+        email,
+        passwordHash: await bcrypt.hash(String(password), 10),
         role: 'patient',
         status: 'active',
         patientId,
-        organizationId: (await prisma.user.findUnique({ where: { id: req.userId } }))?.organizationId
+        organizationId: req.access.organizationId,
       },
-      select: { id: true, name: true, email: true, role: true }
+      select: ACCESS_FIELDS,
     });
-
+    await logAudit(req, 'patient.portal_access_created', 'Patient', patientId, { email });
     res.status(201).json(user);
   } catch (err) {
     res.status(500).json({ error: 'Erro ao criar acesso', details: err.message });
+  }
+});
+
+/** Login do paciente, só se quem pede cuida desse paciente. */
+async function findPortalUser(req) {
+  if (!(await canAccessPatient(req.access, req.params.patientId, 'patient:manage'))) return null;
+  return prisma.user.findFirst({ where: { patientId: req.params.patientId, role: 'patient' }, select: ACCESS_FIELDS });
+}
+
+// GET /api/patient-portal/access/:patientId - o paciente já tem login?
+router.get('/access/:patientId', canManageAccess, async (req, res) => {
+  try {
+    const user = await findPortalUser(req);
+    res.json({ access: user ? { email: user.email, status: user.status } : null });
+  } catch (err) {
+    res.status(500).json({ error: 'Erro ao buscar acesso', details: err.message });
+  }
+});
+
+// PATCH /api/patient-portal/access/:patientId - troca a senha, bloqueia ou libera
+router.patch('/access/:patientId', canManageAccess, async (req, res) => {
+  try {
+    const { password, status } = req.body || {};
+    if (password === undefined && status === undefined) return res.status(400).json({ error: 'Nada para alterar' });
+    if (password !== undefined && String(password).length < 6) {
+      return res.status(400).json({ error: 'A senha deve ter ao menos 6 caracteres' });
+    }
+    if (status !== undefined && !['active', 'inactive'].includes(status)) {
+      return res.status(400).json({ error: 'Status inválido' });
+    }
+    const target = await findPortalUser(req);
+    if (!target) return res.status(404).json({ error: 'Este paciente ainda não tem acesso ao portal' });
+
+    const user = await prisma.user.update({
+      where: { id: target.id },
+      data: {
+        ...(password !== undefined ? { passwordHash: await bcrypt.hash(String(password), 10) } : {}),
+        ...(status !== undefined ? { status } : {}),
+      },
+      select: ACCESS_FIELDS,
+    });
+    await logAudit(req, 'patient.portal_access_updated', 'Patient', req.params.patientId, {
+      passwordChanged: password !== undefined, status: user.status,
+    });
+    res.json({ access: { email: user.email, status: user.status } });
+  } catch (err) {
+    res.status(500).json({ error: 'Erro ao alterar acesso', details: err.message });
   }
 });
 

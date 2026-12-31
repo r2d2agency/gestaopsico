@@ -1,6 +1,8 @@
 const express = require('express');
 
 const { authMiddleware } = require('../middleware/auth');
+const { loadAccess, requireCapability } = require('../middleware/access');
+const { canAccessAppointment, canAccessCouple, canAccessPatient } = require('../services/accessService');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -14,6 +16,15 @@ const { ensureReceivableForAppointment } = require('../services/billingService')
 const execFileAsync = promisify(execFile);
 
 router.use(authMiddleware);
+router.use(loadAccess, requireCapability('record:read')); // só psicólogos e o dono
+
+/** Paciente, casal e consulta informados precisam ser visíveis para quem atende. */
+async function invalidRef(context, { patientId, coupleId, appointmentId }) {
+  if (patientId && !(await canAccessPatient(context, patientId))) return 'Paciente não encontrado nesta clínica';
+  if (coupleId && !(await canAccessCouple(context, coupleId))) return 'Casal não encontrado nesta clínica';
+  if (appointmentId && !(await canAccessAppointment(context, appointmentId))) return 'Consulta não encontrada nesta clínica';
+  return null;
+}
 
 const AUDIO_DIR = path.join(__dirname, '../../tmp/telehealth-audio');
 if (!fs.existsSync(AUDIO_DIR)) fs.mkdirSync(AUDIO_DIR, { recursive: true });
@@ -341,6 +352,8 @@ router.get('/:id', async (req, res) => {
 router.post('/', async (req, res) => {
   try {
     const { patientId, coupleId, appointmentId, meetingLink } = req.body;
+    const invalid = await invalidRef(req.access, { patientId, coupleId, appointmentId });
+    if (invalid) return res.status(404).json({ error: invalid });
     const session = await prisma.telehealthSession.create({
       data: {
         professionalId: req.userId,
@@ -369,6 +382,8 @@ router.patch('/:id', async (req, res) => {
     if (session.status !== 'waiting') return res.status(400).json({ error: 'Sessão já iniciada, não pode ser editada' });
 
     const { patientId, meetingLink } = req.body;
+    const invalid = await invalidRef(req.access, { patientId });
+    if (invalid) return res.status(404).json({ error: invalid });
     const updated = await prisma.telehealthSession.update({
       where: { id: req.params.id },
       data: {
@@ -430,8 +445,12 @@ router.post('/:id/process', async (req, res) => {
 // START capture
 router.post('/:id/start', async (req, res) => {
   try {
+    const owned = await prisma.telehealthSession.findFirst({
+      where: { id: req.params.id, professionalId: req.userId }, select: { id: true },
+    });
+    if (!owned) return res.status(404).json({ error: 'Sessão não encontrada' });
     const session = await prisma.telehealthSession.update({
-      where: { id: req.params.id },
+      where: { id: owned.id },
       data: { status: 'capturing', startedAt: new Date(), updatedAt: new Date() }
     });
     await auditLog(session.id, 'capture_started', null);
@@ -698,6 +717,6 @@ setInterval(async () => {
       await auditLog(s.id, 'audio_deleted', { reason: 'periodic_cleanup_24h' });
     }
   } catch {}
-}, 1800000); // every 30 min
+}, 1800000).unref(); // every 30 min
 
 module.exports = router;

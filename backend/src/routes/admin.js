@@ -34,7 +34,7 @@ router.get('/organizations', async (req, res) => {
       prisma.organization.findMany({
         where,
         include: {
-          _count: { select: { users: true } },
+          _count: { select: { users: { where: { role: { not: 'patient' } } } } },
           subscriptions: { orderBy: { createdAt: 'desc' }, take: 1 }
         },
         orderBy: { createdAt: 'desc' },
@@ -218,7 +218,7 @@ router.post('/users', async (req, res) => {
       const org = await prisma.organization.findUnique({ where: { id: organizationId } });
       if (!org) return res.status(404).json({ error: 'Organização não encontrada' });
 
-      const userCount = await prisma.user.count({ where: { organizationId } });
+      const userCount = await prisma.user.count({ where: { organizationId, role: { notIn: ['patient', 'superadmin'] } } });
       if (userCount >= org.maxUsers) {
         return res.status(400).json({ error: `Limite de ${org.maxUsers} usuários atingido nesta organização` });
       }
@@ -279,12 +279,15 @@ router.patch('/users/:id/role', async (req, res) => {
     const { id } = req.params;
     const { role } = req.body;
 
-    if (!['professional', 'admin', 'superadmin', 'secretary', 'financial', 'secretary_financial', 'patient'].includes(role)) {
+    if (!['professional', 'admin', 'superadmin', 'secretary', 'financial', 'secretary_financial'].includes(role)) {
       return res.status(400).json({ error: 'Perfil inválido' });
     }
 
     const target = await prisma.user.findUnique({ where: { id } });
     if (!target) return res.status(404).json({ error: 'Usuário não encontrado' });
+    if (target.role === 'patient') {
+      return res.status(400).json({ error: 'Este é o login de um paciente. Crie outra conta para a equipe.' });
+    }
 
     const user = await prisma.user.update({
       where: { id },

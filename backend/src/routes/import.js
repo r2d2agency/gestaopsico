@@ -1,11 +1,13 @@
 const express = require('express');
 
 const { authMiddleware } = require('../middleware/auth');
+const { loadAccess, requireCapability } = require('../middleware/access');
 
 const router = express.Router();
 const prisma = require('../db');
 
 router.use(authMiddleware);
+router.use(loadAccess, requireCapability('record:read')); // só psicólogos e o dono
 
 // ── helpers ──────────────────────────────────────────────────
 function parseDate(raw) {

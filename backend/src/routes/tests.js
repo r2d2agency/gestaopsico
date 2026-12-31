@@ -1,11 +1,16 @@
 const express = require('express');
 
 const { authMiddleware } = require('../middleware/auth');
+const { loadAccess, requireCapability } = require('../middleware/access');
 
 const router = express.Router();
 const prisma = require('../db');
 
 router.use(authMiddleware);
+// /my é do portal do paciente; o resto é só de psicólogos e do dono.
+const isPortal = (req) => req.path === '/my' || req.path.startsWith('/my/');
+router.use((req, res, next) => (isPortal(req) ? next() : loadAccess(req, res, next)));
+router.use((req, res, next) => (isPortal(req) ? next() : requireCapability('record:read')(req, res, next)));
 
 // ======== PRESET TEST TEMPLATES ========
 const PRESET_TESTS = [

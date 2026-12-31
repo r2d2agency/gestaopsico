@@ -1,7 +1,7 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const { PrismaClient, Prisma } = require('@prisma/client');
-const { authMiddleware, generateToken } = require('../middleware/auth');
+const { accountBlock, authMiddleware, generateToken } = require('../middleware/auth');
 const { effectivePermissions, normalizeRole } = require('../permissions');
 
 const router = express.Router();
@@ -106,12 +106,13 @@ router.post('/register', async (req, res) => {
 router.post('/login', async (req, res) => {
   try {
     const { email, password } = req.body;
-    const user = await prisma.user.findUnique({ where: { email } });
+    const user = await prisma.user.findUnique({ where: { email }, include: { organization: { select: { status: true } } } });
     if (!user) return res.status(401).json({ error: 'Credenciais inválidas' });
 
     const valid = await bcrypt.compare(password, user.passwordHash);
     if (!valid) return res.status(401).json({ error: 'Credenciais inválidas' });
-    if (user.status !== 'active') return res.status(403).json({ error: 'Conta desativada' });
+    const blocked = await accountBlock(user);
+    if (blocked) return res.status(403).json({ error: blocked });
 
     const token = generateToken(user.id);
     res.json({

@@ -131,6 +131,24 @@ function recordWhere(ctx) {
   return { ...orgFilter(ctx), professionalId: { in: [ctx.userId, ...supervisedIds(ctx)] } };
 }
 
+/**
+ * Casais. O casal não guarda a organização: vale a do psicólogo responsável.
+ * Dono, secretária e financeiro veem todos; supervisor lê os dos supervisionados.
+ */
+function coupleWhere(ctx) {
+  if (!ctx?.userId || !can(ctx, 'patient:read')) return null;
+  const professional = { organizationId: ctx.organizationId || null };
+  if (isOrgWide(ctx, 'patient')) return { professional };
+  return { professional, professionalId: { in: [ctx.userId, ...supervisedIds(ctx)] } };
+}
+
+/** Só psicólogos mexem em casais: o dono em todos, o psicólogo nos dele. */
+function coupleManageWhere(ctx) {
+  if (!canSeeClinicalData(ctx)) return null;
+  const where = coupleWhere(ctx);
+  return where && !isOrgWide(ctx, 'patient') ? { ...where, professionalId: ctx.userId } : where;
+}
+
 /** Contas a pagar/receber (Account). */
 function accountWhere(ctx) {
   if (!ctx?.userId || !can(ctx, 'finance:read')) return null;
@@ -228,6 +246,8 @@ module.exports = {
   canReadRecord,
   canSeeClinicalData,
   canWriteRecord,
+  coupleManageWhere,
+  coupleWhere,
   extraAgendaIds,
   isOrgWide,
   orgFilter,

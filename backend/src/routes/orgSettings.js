@@ -1,6 +1,7 @@
 const express = require('express');
 
 const { authMiddleware } = require('../middleware/auth');
+const { loadAccess, requireCapability } = require('../middleware/access');
 
 const router = express.Router();
 const prisma = require('../db');
@@ -77,7 +78,7 @@ router.get('/', async (req, res) => {
 });
 
 // PUT /api/org-settings - update organization settings
-router.put('/', async (req, res) => {
+router.put('/', loadAccess, requireCapability('clinic:manage'), async (req, res) => {
   try {
     const user = await prisma.user.findUnique({
       where: { id: req.userId },
@@ -86,11 +87,6 @@ router.put('/', async (req, res) => {
 
     if (!user?.organizationId) {
       return res.status(400).json({ error: 'Usuário sem organização' });
-    }
-
-    // Only admin or professional can update
-    if (!['admin', 'professional', 'superadmin', 'secretary', 'secretary_financial'].includes(user.role)) {
-      return res.status(403).json({ error: 'Sem permissão para alterar configurações' });
     }
 
     const {
