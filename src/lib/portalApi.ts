@@ -7,7 +7,7 @@ export interface Account {
   description: string;
   value: number;
   dueDate: string;
-  paidAt?: string;
+  paidAt?: string | null;
   status: "pending" | "paid" | "overdue" | "cancelled";
   category?: string;
   patientId?: string;
@@ -18,16 +18,25 @@ export interface Account {
   createdAt: string;
 }
 
-export interface AccountsSummary {
-  totalReceivable: number;
-  totalPayable: number;
-  receivedAmount: number;
-  paidAmount: number;
-  pendingReceivable: number;
-  pendingPayable: number;
-  overdueReceivable: number;
-  cashFlow: number;
-  balance: number;
+export interface FinancePatient {
+  /** null = cobranças sem paciente. */
+  patientId: string | null;
+  name: string;
+  sessions: number;
+  total: number;
+  paid: number;
+  pending: number;
+  overdue: number;
+  accounts: Array<Account & { sessions: Array<{ id: string; date: string; time: string; attended: boolean }> }>;
+  /** Sessões feitas que ainda não viraram cobrança. */
+  unbilled: Array<{ id: string; date: string; time: string; value: number }>;
+}
+
+export interface FinanceMonth {
+  month: string;
+  totals: { received: number; pending: number; overdue: number; expenses: number; expensesPaid: number };
+  patients: FinancePatient[];
+  expenses: Account[];
 }
 
 export interface PatientFinancialView {
@@ -47,29 +56,16 @@ export interface PatientFinancialView {
   accounts: Array<{ id: string; description: string; value: number; dueDate: string; paidAt?: string; status: string; paymentMethod?: string; notes?: string }>;
 }
 
-export interface ConsolidatedCharge {
-  patient: { id: string; name: string; phone?: string; email?: string };
-  items: Array<{ id: string; description: string; value: number; dueDate: string }>;
-  total: number;
-  dueDate: string;
-  description: string;
-}
-
 export const accountsApi = {
   list: (params?: Record<string, string>) =>
     apiRequest<{ data: Account[]; total: number }>(
       `/accounts${params ? `?${new URLSearchParams(params)}` : ""}`
     ),
-  summary: (month?: string) =>
-    apiRequest<AccountsSummary>(`/accounts/summary${month ? `?month=${month}` : ""}`),
-  tabSummary: (month?: string) =>
-    apiRequest<Record<string, { count: number; total: number }>>(`/accounts/tab-summary${month ? `?month=${month}` : ""}`),
+  month: (month: string) => apiRequest<FinanceMonth>(`/accounts/month?month=${month}`),
   patientFinancial: (patientId: string) =>
     apiRequest<PatientFinancialView>(`/accounts/patient/${patientId}/financial`),
   bulkPay: (data: { ids: string[]; paymentMethod?: string; paidAt?: string }) =>
     apiRequest<{ message: string; count: number }>(`/accounts/bulk-pay`, { method: "POST", body: data }),
-  bulkCharge: (data: { ids: string[]; dueDate?: string; description?: string }) =>
-    apiRequest<{ charges: ConsolidatedCharge[]; totalAmount: number }>(`/accounts/bulk-charge`, { method: "POST", body: data }),
   create: (data: Partial<Account>) =>
     apiRequest<Account>("/accounts", { method: "POST", body: data }),
   update: (id: string, data: Partial<Account>) =>

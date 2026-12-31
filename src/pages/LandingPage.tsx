@@ -54,7 +54,7 @@ const features = [
   ["Agenda", "Dia, semana e mês, sessões recorrentes, bloqueios e uma cor por profissional."],
   ["Pacientes", "Cadastro com link para o próprio paciente completar os dados."],
   ["Prontuário", "Só o autor edita. As anotações privadas aparecem apenas para ele."],
-  ["Financeiro", "Contas a receber e a pagar, fechamento por paciente e relatório em PDF."],
+  ["Financeiro", "O que cada paciente deve, as despesas da clínica e a mensalidade cobrada sozinha todo mês."],
   ["Repasses", "Percentual, valor fixo ou os dois, calculado sobre o que foi recebido."],
   ["Terapia de casal", "Cadastro, agenda e prontuário próprios para o casal."],
   ["Testes", "Modelos prontos ou criados por você, enviados ao paciente pelo portal."],

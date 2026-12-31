@@ -14,6 +14,28 @@ function monthRange(month, offset = 0) {
   return { gte: new Date(Date.UTC(year, mon - 1 + offset, 1)), lte: new Date(Date.UTC(year, mon + offset, 0)) };
 }
 
+/** Contas pagas no mês AAAA-MM, no horário de Brasília. Sem data de pagamento, vale o vencimento. */
+function paidInMonth(month) {
+  const { gte } = monthRange(month);
+  const { gte: next } = monthRange(month, 1);
+  const midnight = (date) => new Date(date.getTime() + 3 * 60 * 60 * 1000);
+  return {
+    status: 'paid',
+    OR: [{ paidAt: { gte: midnight(gte), lt: midnight(next) } }, { paidAt: null, dueDate: monthRange(month) }],
+  };
+}
+
+/**
+ * Contas de um mês: o que foi pago nele e o que vence nele e está em aberto.
+ * No mês atual entram também as vencidas de meses anteriores. Assim, cada
+ * pagamento aparece em um mês só e nenhuma dívida some da tela.
+ */
+function monthAccountsWhere(month, now = new Date()) {
+  const current = today(now).slice(0, 7);
+  const { gte, lte } = monthRange(month);
+  return { OR: [paidInMonth(month), { status: { in: OPEN }, dueDate: month === current ? { lte } : { gte, lte } }] };
+}
+
 /** "Vencida" não fica gravado: é toda conta em aberto cujo vencimento já passou. */
 function accountStatus(account, now = new Date()) {
   if (!OPEN.includes(account.status)) return account.status;
@@ -203,7 +225,9 @@ module.exports = {
   cleanNotes,
   ensureReceivableForAppointment,
   generateMonthlyCharges,
+  monthAccountsWhere,
   monthRange,
+  paidInMonth,
   presentAccount,
   removeReceivableForAppointment,
   sessionBillingValue,

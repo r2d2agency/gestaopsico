@@ -9,6 +9,7 @@ const { logAudit } = require('../services/auditService');
 const {
   accountStatusWhere,
   accountTotals,
+  monthAccountsWhere,
   monthRange,
   presentAccount,
   sessionBillingValue,
@@ -78,60 +79,72 @@ router.get('/', requireScope('private', 'clinic'), async (req, res) => {
   }
 });
 
-// GET /api/accounts/summary - financial summary
-router.get('/summary', requireScope('private', 'clinic'), async (req, res) => {
+// GET /api/accounts/month?month=AAAA-MM - tudo o que a tela Financeiro mostra no mês
+router.get('/month', requireScope('private', 'clinic'), async (req, res) => {
   try {
-    const { month } = req.query;
+    const month = req.query.month || today().slice(0, 7);
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return res.status(400).json({ error: 'Mês inválido' });
     const ownership = accountScopeWhere(req.access);
-    if (!ownership) return res.status(403).json({ error: 'Sem permissão para este escopo' });
-    const accounts = await prisma.account.findMany({
-      where: { ...ownership, dueDate: monthRange(month) },
-      select: { type: true, value: true, status: true, dueDate: true },
-    });
-    const receivable = accountTotals(accounts.filter((a) => a.type === 'receivable'));
-    const payable = accountTotals(accounts.filter((a) => a.type === 'payable'));
+    if (!ownership) return res.status(403).json({ error: 'Sem permissão para ver o financeiro' });
 
-    res.json({
-      totalReceivable: receivable.total,
-      totalPayable: payable.total,
-      receivedAmount: receivable.paid,
-      paidAmount: payable.paid,
-      pendingReceivable: receivable.pending,
-      pendingPayable: payable.pending + payable.overdue,
-      overdueReceivable: receivable.overdue,
-      cashFlow: receivable.paid - payable.paid,
-      balance: receivable.total - payable.total,
-    });
-  } catch (err) {
-    res.status(500).json({ error: 'Erro ao obter resumo financeiro', details: err.message });
-  }
-});
+    const [rows, attended] = await Promise.all([
+      prisma.account.findMany({
+        where: { ...ownership, AND: [monthAccountsWhere(month)] },
+        include: {
+          patient: { select: { id: true, name: true } },
+          appointments: { select: { id: true, date: true, time: true, attended: true }, orderBy: { date: 'asc' } },
+        },
+        orderBy: { dueDate: 'asc' },
+      }),
+      // Sessões feitas que ainda não viraram cobrança.
+      prisma.appointment.findMany({
+        where: { ...ownership, attended: true, status: 'completed', accountId: null, patientReview: null, date: monthRange(month), patientId: { not: null } },
+        select: { id: true, patientId: true, date: true, time: true, value: true, patient: { select: { id: true, name: true, billingMode: true, sessionValue: true } } },
+        orderBy: { date: 'asc' },
+      }),
+    ]);
 
-// GET /api/accounts/tab-summary - counts and totals for dashboard tabs
-router.get('/tab-summary', requireScope('private', 'clinic'), async (req, res) => {
-  try {
-    const ownership = accountScopeWhere(req.access);
-    if (!ownership) return res.status(403).json({ error: 'Sem permissão para este escopo' });
-    const scopedReceivable = { ...ownership, type: 'receivable' };
-    const filters = {
-      this_month: { ...accountStatusWhere(), dueDate: monthRange(today()) },
-      next_month: { ...accountStatusWhere(), dueDate: monthRange(today(), 1) },
-      last_month: { ...accountStatusWhere(), dueDate: monthRange(today(), -1) },
-      open: accountStatusWhere('open'),
-      overdue: accountStatusWhere('overdue'),
-      all: accountStatusWhere(),
+    const accounts = rows.map((row) => ({ ...presentAccount(row), value: Number(row.value) }));
+    const receivable = accounts.filter((a) => a.type === 'receivable');
+    const expenses = accounts.filter((a) => a.type === 'payable');
+    const patients = new Map();
+    const groupOf = (patient) => {
+      const key = patient?.id || 'none';
+      if (!patients.has(key)) {
+        patients.set(key, { patientId: patient?.id || null, name: patient?.name || 'Sem paciente', sessions: 0, unbilled: [], accounts: [] });
+      }
+      return patients.get(key);
     };
-    const results = {};
-    await Promise.all(Object.entries(filters).map(async ([key, filter]) => {
-      const summary = await prisma.account.aggregate({
-        where: { ...scopedReceivable, ...filter }, _count: { id: true }, _sum: { value: true },
-      });
-      results[key] = { count: summary._count.id, total: Number(summary._sum.value || 0) };
-    }));
+    for (const { patient, appointments, ...account } of receivable) {
+      const group = groupOf(patient);
+      group.accounts.push({ ...account, sessions: appointments });
+      group.sessions += appointments.length;
+    }
+    for (const { patient, patientId, ...session } of attended) {
+      if (patient.billingMode === 'monthly') continue;
+      const group = groupOf(patient);
+      group.unbilled.push({ ...session, value: sessionBillingValue(session, patient) });
+      group.sessions += 1;
+    }
 
-    res.json(results);
+    const income = accountTotals(receivable);
+    const outcome = accountTotals(expenses);
+    res.json({
+      month,
+      totals: {
+        received: income.paid, pending: income.pending, overdue: income.overdue,
+        expenses: outcome.total, expensesPaid: outcome.paid,
+      },
+      patients: [...patients.values()]
+        .map((group) => {
+          const { total, paid, pending, overdue } = accountTotals(group.accounts);
+          return { ...group, total, paid, pending, overdue };
+        })
+        .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')),
+      expenses: expenses.map(({ patient, appointments, ...account }) => account),
+    });
   } catch (err) {
-    res.status(500).json({ error: 'Erro ao calcular resumo das abas', details: err.message });
+    res.status(500).json({ error: 'Erro ao abrir o financeiro do mês', details: err.message });
   }
 });
 
@@ -249,50 +262,6 @@ router.post('/bulk-pay', async (req, res) => {
     res.json({ message: 'Pagamentos registrados', count: result.count });
   } catch (err) {
     res.status(500).json({ error: 'Erro ao dar baixa nos pagamentos', details: err.message });
-  }
-});
-
-// POST /api/accounts/bulk-charge - generate consolidated charge from multiple accounts
-router.post('/bulk-charge', async (req, res) => {
-  try {
-    const { ids, dueDate, description } = req.body;
-    if (!Array.isArray(ids) || !ids.length) {
-      return res.status(400).json({ error: 'IDs são obrigatórios' });
-    }
-
-    const scopeWhere = manageWhere(req.access);
-    if (!scopeWhere) return res.status(403).json({ error: 'Sem permissão para esta ação' });
-    const accounts = await prisma.account.findMany({
-      where: { id: { in: ids }, ...scopeWhere, type: 'receivable' },
-      include: { patient: { select: { id: true, name: true, phone: true, email: true } } }
-    });
-    if (!accounts.length) return res.status(404).json({ error: 'Contas não encontradas' });
-
-    // Group by patient
-    const byPatient = {};
-    accounts.forEach(a => {
-      const pid = a.patientId || 'no-patient';
-      if (!byPatient[pid]) byPatient[pid] = { patient: a.patient, items: [], total: 0 };
-      byPatient[pid].items.push({
-        id: a.id,
-        description: a.description,
-        value: Number(a.value),
-        dueDate: a.dueDate,
-      });
-      byPatient[pid].total += Number(a.value);
-    });
-
-    const charges = Object.values(byPatient).map(group => ({
-      patient: group.patient,
-      items: group.items,
-      total: group.total,
-      dueDate: dueDate || new Date(),
-      description: description || `Cobrança consolidada - ${group.items.length} item(s)`,
-    }));
-
-    res.json({ charges, totalAmount: charges.reduce((s, c) => s + c.total, 0) });
-  } catch (err) {
-    res.status(500).json({ error: 'Erro ao gerar cobrança consolidada', details: err.message });
   }
 });
 

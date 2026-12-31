@@ -3,15 +3,19 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 
-const db = { user: [], organization: [], clinicMember: [], patient: [], couple: [], appointment: [], account: [], payment: [], record: [], auditEvent: [] };
+const db = { user: [], organization: [], clinicMember: [], patient: [], couple: [], appointment: [], account: [], payment: [], record: [], auditEvent: [], notification: [], payoutRun: [], payoutItem: [], compensationAgreement: [] };
 let seq = 0;
 const LINKS = {
   appointment: { patient: ['patient', 'patientId'], couple: ['couple', 'coupleId'], account: ['account', 'accountId'], professional: ['user', 'professionalId'] },
   couple: { patient1: ['patient', 'patient1Id'], patient2: ['patient', 'patient2Id'], professional: ['user', 'professionalId'] },
   account: { patient: ['patient', 'patientId'] },
+  clinicMember: { user: ['user', 'userId'] },
+  payoutItem: { run: ['payoutRun', 'runId'] },
   user: { organization: ['organization', 'organizationId'] },
 };
 const MANY = { patient: { accounts: ['account', 'patientId'] }, account: { appointments: ['appointment', 'accountId'] } };
+/** Valores que o banco preenche sozinho. */
+const DEFAULTS = { account: { status: 'pending', referenceMonth: null, paidAt: null }, compensationAgreement: { isActive: true, createdAt: new Date() } };
 const plain = (v) => (v instanceof Date ? v.getTime() : v ?? null);
 
 function matches(model, row, where = {}) {
@@ -46,6 +50,7 @@ function view(model, row, { include, select } = {}) {
     const args = opts === true ? {} : opts;
     const one = LINKS[model]?.[key];
     const many = MANY[model]?.[key];
+    if (model === 'account' && key === 'payoutItem') out[key] = db.payoutItem.find((r) => r.accountId === row.id) || null;
     if (one) out[key] = view(one[0], db[one[0]].find((r) => r.id === row[one[1]]), args);
     if (many) out[key] = db[many[0]].filter((r) => r[many[1]] === row.id && matches(many[0], r, args.where));
   }
@@ -64,14 +69,23 @@ const table = (model) => ({
     const rows = db[model].filter((r) => matches(model, r, where));
     return { _count: { id: rows.length }, _sum: { value: rows.reduce((s, r) => s + Number(r.value), 0) } };
   },
-  create: async ({ data, ...args }) => { const row = { id: `${model}-${seq += 1}`, ...data }; db[model].push(row); return view(model, row, args); },
+  create: async ({ data, ...args }) => { const row = { id: `${model}-${seq += 1}`, ...DEFAULTS[model], ...data }; db[model].push(row); return view(model, row, args); },
   createMany: async ({ data }) => {
-    const fresh = data.filter((d) => !db[model].some((r) => r.patientId === d.patientId && plain(r.referenceMonth) === plain(d.referenceMonth)));
+    const same = { account: (r, d) => r.patientId === d.patientId && plain(r.referenceMonth) === plain(d.referenceMonth), payoutItem: (r, d) => r.accountId === d.accountId }[model] || (() => false);
+    const fresh = data.filter((d) => !db[model].some((r) => same(r, d)));
     for (const d of fresh) db[model].push({ id: `${model}-${seq += 1}`, ...d });
     return { count: fresh.length };
   },
   update: async ({ where, data, ...args }) => { const row = db[model].find((r) => matches(model, r, where)); Object.assign(row, data); return view(model, row, args); },
   updateMany: async ({ where, data }) => { const rows = db[model].filter((r) => matches(model, r, where)); rows.forEach((r) => Object.assign(r, data)); return { count: rows.length }; },
+  upsert: async ({ where, create }) => {
+    const [key] = Object.values(where);
+    const found = db[model].find((r) => matches(model, r, key));
+    if (found) return found;
+    db[model].push({ id: `${model}-${seq += 1}`, ...create });
+    return db[model].at(-1);
+  },
+  deleteMany: async ({ where }) => { const before = db[model].length; db[model] = db[model].filter((r) => !matches(model, r, where)); return { count: before - db[model].length }; },
   delete: async ({ where }) => {
     db[model] = db[model].filter((r) => !matches(model, r, where));
     if (model === 'account') db.appointment.forEach((a) => { if (a.accountId === where.id) a.accountId = null; });
@@ -92,6 +106,7 @@ app.use('/invoices', require('../src/routes/invoices'));
 app.use('/dashboard', require('../src/routes/dashboard'));
 app.use('/financeiro', require('../src/routes/financial'));
 app.use('/pacientes', require('../src/routes/patients'));
+app.use('/payouts', require('../src/routes/payouts'));
 const server = http.createServer(app);
 test.before(() => new Promise((resolve) => { server.listen(0, '127.0.0.1', resolve); }));
 test.after(() => server.close());
@@ -236,24 +251,44 @@ test('vencida é calculada pelo vencimento, em qualquer consulta', async () => {
   assert.deepEqual(await byStatus('overdue'), ['ontem']);
   assert.deepEqual(await byStatus('pending'), ['antiga', 'hoje']);
   assert.deepEqual(await byStatus('paid'), ['paga']);
-  assert.equal((await call('sec', 'GET', '/accounts/tab-summary')).body.overdue.total, 100);
 });
 
-test('resumo, relatório, Dashboard e Relatórios mostram os mesmos valores', async () => {
+test('Financeiro, Dashboard e Relatórios mostram os mesmos valores', async () => {
   const inMonth = day(`${month}-01`);
   account('paga', { value: 300, dueDate: inMonth, status: 'paid', paidAt: new Date() });
   account('aberta', { value: 200, dueDate: inMonth });
   account('cancelada', { value: 999, dueDate: inMonth, status: 'cancelled' });
-  account('despesa', { value: 50, dueDate: inMonth, type: 'payable', status: 'paid', patientId: null });
+  account('despesa', { value: 50, dueDate: inMonth, type: 'payable', status: 'paid', paidAt: new Date(), patientId: null });
   account('outra-clinica', { value: 7000, dueDate: inMonth, organizationId: 'org-2', professionalId: 'fora' });
-  const summary = (await call('dono', 'GET', `/accounts/summary?month=${month}`)).body;
-  assert.deepEqual([summary.totalReceivable, summary.receivedAmount, summary.pendingReceivable + summary.overdueReceivable, summary.cashFlow], [500, 300, 200, 250]);
-  const report = (await call('dono', 'GET', `/invoices/monthly-report?month=${month}`)).body;
-  assert.deepEqual([report.month, report.revenue.total, report.revenue.received, report.expenses.total], [month, 500, 300, 50]);
+  const { totals, expenses } = (await call('dono', 'GET', `/accounts/month?month=${month}`)).body;
+  assert.deepEqual([totals.received, totals.pending + totals.overdue, totals.expenses, expenses.length], [300, 200, 50, 1]);
   const dash = (await call('dono', 'GET', '/dashboard/summary')).body;
   assert.deepEqual([dash.monthly_revenue, dash.pending_payments], [300, 200]);
   const list = (await call('dono', 'GET', '/financeiro')).body;
   assert.equal(list.reduce((s, a) => s + a.value, 0), 500);
+});
+
+test('despesa lançada na tela aparece no mês e aceita pagamento em outra data', async () => {
+  const made = await call('sec', 'POST', '/accounts', { type: 'payable', description: 'Internet', value: 119.9, dueDate: todayKey });
+  assert.equal(made.status, 201);
+  const get = async () => (await call('sec', 'GET', `/accounts/month?month=${month}`)).body;
+  assert.deepEqual((await get()).expenses.map((a) => [a.description, a.status]), [['Internet', 'pending']]);
+  await call('sec', 'POST', '/accounts/bulk-pay', { ids: [made.body.id], paymentMethod: 'pix', paidAt: `${month}-01T12:00:00-03:00` });
+  assert.deepEqual((await get()).totals, { received: 0, pending: 0, overdue: 0, expenses: 119.9, expensesPaid: 119.9 });
+});
+
+test('cada pagamento aparece no mês em que foi pago, e a dívida antiga no mês atual', async () => {
+  const next = billing.monthRange(month, 1).gte.toISOString().slice(0, 7);
+  account('antiga', { dueDate: day('2025-03-10') });
+  account('antiga-paga-hoje', { dueDate: day('2025-03-10'), status: 'paid', paidAt: new Date() });
+  account('proxima', { dueDate: day(`${next}-10`) });
+  account('paga-23h', { status: 'paid', dueDate: day('2025-03-10'), paidAt: new Date('2025-04-01T02:00:00.000Z') });
+  const ids = async (m) => (await call('sec', 'GET', `/accounts/month?month=${m}`)).body.patients.flatMap((p) => p.accounts.map((a) => a.id)).sort();
+  assert.deepEqual(await ids(month), ['antiga', 'antiga-paga-hoje']);
+  assert.deepEqual(await ids('2025-03'), ['antiga', 'paga-23h']);
+  assert.deepEqual(await ids('2025-04'), []);
+  assert.deepEqual(await ids(next), ['proxima']);
+  assert.equal((await call('sec', 'GET', '/accounts/month?month=2025-13')).status, 400);
 });
 
 test('psicólogo vê só o próprio dinheiro e outra clínica não vê nem altera', async () => {
@@ -273,13 +308,77 @@ test('observação antiga com código interno não aparece na tela', async () =>
   assert.deepEqual((await call('sec', 'GET', '/accounts')).body.data.map((a) => a.notes), [null, 'combinado pix']);
 });
 
-test('lista por paciente soma cada cobrança uma vez', async () => {
+test('Receber junta as cobranças por paciente e aponta sessões sem cobrança', async () => {
   const invoice = account('fatura', { value: 400, dueDate: day(`${month}-01`) });
   session('s1', { attended: true, status: 'completed', accountId: invoice.id });
   session('s2', { attended: true, status: 'completed', accountId: invoice.id, time: '10:00' });
-  const { body } = await call('sec', 'GET', `/consultas/sessions-by-patient/list?month=${month}`);
-  assert.equal(body.patients[0].totals.totalValue, 400);
-  assert.equal(body.patients[0].sessions[1].accountId, 'fatura');
+  session('s3', { attended: true, status: 'completed', time: '11:00' });
+  session('s4', { attended: true, status: 'completed', time: '12:00', patientId: 'marta' });
+  session('s5', { attended: true, status: 'completed', time: '13:00', patientReview: 'new' });
+  const { patients } = (await call('sec', 'GET', `/accounts/month?month=${month}`)).body;
+  assert.equal(patients.length, 1);
+  assert.deepEqual([patients[0].name, patients[0].total, patients[0].sessions], ['Paulo', 400, 3]);
+  assert.deepEqual(patients[0].unbilled.map((s) => [s.id, s.value]), [['s3', 200]]);
+});
+
+const rule = (extra) => db.compensationAgreement.push({ id: `r${seq += 1}`, organizationId: 'org-1', professionalId: 'ana', patientId: null, ruleType: 'percent', percentage: 60, fixedAmount: null, isActive: true, effectiveFrom: day('2025-01-01'), effectiveUntil: null, createdAt: new Date(), ...extra });
+const payouts = async (user = 'dono') => (await call(user, 'GET', `/payouts/summary?month=${month}`)).body;
+const paid = { status: 'paid', paidAt: new Date() };
+
+test('repasse conta só o que foi pago: sessão, falta cobrada e mensalidade', async () => {
+  rule();
+  rule({ patientId: 'livia', ruleType: 'fixed', fixedAmount: 50, percentage: null });
+  account('sessao', { value: 200, ...paid });
+  account('falta', { value: 100, ...paid });
+  account('mensal', { value: 800, patientId: 'marta', referenceMonth: day(`${month}-01`), ...paid });
+  const two = account('duas-da-livia', { value: 360, patientId: 'livia', ...paid });
+  session('l1', { patientId: 'livia', accountId: two.id });
+  session('l2', { patientId: 'livia', accountId: two.id });
+  account('em-aberto', { value: 999 });
+  account('de-outra', { value: 999, organizationId: 'org-2', professionalId: 'fora', ...paid });
+  const ana = (await payouts()).professionals.find((p) => p.professionalId === 'ana');
+  assert.deepEqual([ana.received, ana.share, ana.clinic, ana.toPay], [1460, 760, 700, 760]);
+});
+
+test('repasse pago não repete, soma o que chegar depois e pode ser desfeito', async () => {
+  rule();
+  account('a1', { value: 200, ...paid });
+  const pay = (amount, user = 'dono') => call(user, 'POST', '/payouts/pay', { month, professionalId: 'ana', amount });
+  assert.equal((await pay(999)).status, 409, 'valor diferente do que está na tela');
+  await Promise.all([pay(120), pay(120)]);
+  assert.equal(db.payoutItem.length, 1);
+  assert.equal((await pay(120)).status, 409);
+  db.compensationAgreement[0].percentage = 10;
+  account('a2', { value: 100, ...paid });
+  const ana = (await payouts()).professionals.find((p) => p.professionalId === 'ana');
+  assert.deepEqual([ana.paid, ana.toPay], [120, 10]);
+  assert.equal((await call('dono', 'POST', '/payouts/undo', { month, professionalId: 'ana' })).status, 200);
+  assert.equal(db.payoutItem.length, 0);
+});
+
+test('sessão já paga em um fechamento antigo não é repassada de novo', async () => {
+  rule();
+  const old = account('a1', { value: 200, ...paid });
+  session('s1', { accountId: old.id });
+  db.payoutItem.push({ id: 'velho', organizationId: 'org-1', professionalId: 'ana', appointmentId: 's1', accountId: null, status: 'paid', netAmount: 90 });
+  const ana = (await payouts()).professionals.find((p) => p.professionalId === 'ana');
+  assert.deepEqual([ana.paid, ana.toPay], [90, 0]);
+});
+
+test('repasse: psicólogo vê só o dele e não marca como pago; secretária não vê', async () => {
+  rule();
+  account('a1', { value: 200, ...paid });
+  account('b1', { value: 200, professionalId: 'bia', ...paid });
+  const mine = await payouts('ana');
+  assert.deepEqual([mine.canManage, mine.professionals.map((p) => p.professionalId)], [false, ['ana']]);
+  assert.equal((await call('ana', 'POST', '/payouts/pay', { month, professionalId: 'ana', amount: 120 })).status, 403);
+  assert.equal((await call('sec', 'GET', `/payouts/summary?month=${month}`)).status, 403);
+  const bia = (await payouts()).professionals.find((p) => p.professionalId === 'bia');
+  assert.deepEqual([bia.rule, bia.withoutRule, bia.toPay], [null, 200, 0]);
+  assert.equal((await call('dono', 'POST', '/payouts/agreements', { professionalId: 'bia', ruleType: 'percent', percentage: 150, effectiveFrom: `${month}-01` })).status, 400);
+  assert.equal((await call('sec', 'POST', '/payouts/agreements', { professionalId: 'bia', ruleType: 'percent', percentage: 50, effectiveFrom: `${month}-01` })).status, 403);
+  assert.equal((await call('dono', 'POST', '/payouts/agreements', { professionalId: 'bia', ruleType: 'percent', percentage: 62.5, effectiveFrom: `${month}-01` })).status, 201);
+  assert.equal((await payouts()).professionals.find((p) => p.professionalId === 'bia').toPay, 125);
 });
 
 test('valor por sessão respeita o modo de cobrança do paciente', () => {

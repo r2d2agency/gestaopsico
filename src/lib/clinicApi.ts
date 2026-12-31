@@ -55,37 +55,33 @@ export const clinicApi = {
     apiRequest("/clinic/patient-links", { method: "POST", body: data }),
 };
 
-export interface PayoutItem {
-  id: string;
-  professionalId: string;
-  professional?: { id: string; name: string } | null;
-  chargedAmount: number | string;
-  netAmount: number | string;
-  ruleType: string;
-  status: string;
+export interface PayoutRule {
+  ruleType: "percent" | "fixed" | "both";
+  fixedAmount: number;
+  percentage: number;
 }
 
-export interface PayoutRun {
-  id: string;
-  month: string;
-  status: string;
-  netTotal: number | string;
-  items?: PayoutItem[];
+/** Repasse de um psicólogo no mês, sobre o que os pacientes pagaram. */
+export interface PayoutRow {
+  professionalId: string;
+  name: string;
+  received: number;
+  share: number;
+  clinic: number;
+  toPay: number;
+  paid: number;
+  /** Quanto foi recebido sem regra de repasse definida. */
+  withoutRule: number;
+  rule: PayoutRule | null;
+  items: Array<{ accountId: string; patientName: string | null; description: string; paidAt: string; value: number; share: number; paidOut: boolean }>;
 }
 
 export const payoutsApi = {
-  listAgreements: (professionalId?: string) =>
-    apiRequest(`/payouts/agreements${professionalId ? `?professionalId=${professionalId}` : ""}`),
-  createAgreement: (data: { professionalId: string; patientId?: string | null; ruleType: string; fixedAmount?: number | null; percentage?: number | null; effectiveFrom: string; effectiveUntil?: string | null; notes?: string | null }) =>
+  summary: (month: string) => apiRequest<{ canManage: boolean; professionals: PayoutRow[] }>(`/payouts/summary?month=${month}`),
+  pay: (data: { month: string; professionalId: string; amount: number }) => apiRequest("/payouts/pay", { method: "POST", body: data }),
+  undo: (data: { month: string; professionalId: string }) => apiRequest("/payouts/undo", { method: "POST", body: data }),
+  createAgreement: (data: { professionalId: string; patientId?: string | null; ruleType: string; fixedAmount?: number | null; percentage?: number | null; effectiveFrom: string }) =>
     apiRequest("/payouts/agreements", { method: "POST", body: data }),
-  generateRun: (month: string, notes?: string) => apiRequest<PayoutRun>("/payouts/runs", { method: "POST", body: { month, notes } }),
-  listRuns: () => apiRequest<PayoutRun[]>("/payouts/runs"),
-  getRun: (id: string) => apiRequest<PayoutRun>(`/payouts/runs/${id}`),
-  reviewRun: (id: string) => apiRequest<PayoutRun>(`/payouts/runs/${id}/review`, { method: "POST" }),
-  approveRun: (id: string) => apiRequest<PayoutRun>(`/payouts/runs/${id}/approve`, { method: "POST" }),
-  payRun: (id: string) => apiRequest<PayoutRun>(`/payouts/runs/${id}/pay`, { method: "POST" }),
-  adjustItem: (id: string, data: { netAmount: number; adjustmentReason: string }) =>
-    apiRequest(`/payouts/items/${id}`, { method: "PATCH", body: data }),
 };
 
 export interface AuditEvent {

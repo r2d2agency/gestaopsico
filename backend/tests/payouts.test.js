@@ -1,53 +1,33 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-function calculatePayout(chargedAmount, agreement) {
-  const charged = Number(chargedAmount || 0);
-  if (!agreement) return { grossAmount: 0, deductionAmount: charged, netAmount: 0, ruleType: 'none' };
-  let gross = 0;
-  if (agreement.ruleType === 'fixed') gross = Number(agreement.fixedAmount || 0);
-  else if (agreement.ruleType === 'percent') gross = (charged * Number(agreement.percentage || 0)) / 100;
-  else gross = Number(agreement.fixedAmount || 0) + (charged * Number(agreement.percentage || 0)) / 100;
-  gross = Math.min(gross, charged);
-  return { grossAmount: Number(gross.toFixed(2)), deductionAmount: Number((charged - gross).toFixed(2)), netAmount: Number(gross.toFixed(2)), ruleType: agreement.ruleType };
-}
+require.cache[require.resolve('../src/db')] = { exports: {} };
+const { payoutShare, ruleFor } = require('../src/services/payoutService');
 
-test('faltas e cancelamentos não entram no fechamento', () => {
-  const eligible = [
-    { status: 'completed', attended: true },
-    { status: 'cancelled', attended: false },
-    { status: 'missed_free', attended: false },
-  ].filter((a) => a.attended && a.status === 'completed');
-  assert.equal(eligible.length, 1);
+test('parte do psicólogo: percentual, fixo por sessão ou os dois', () => {
+  assert.equal(payoutShare(200, { ruleType: 'percent', percentage: 60 }), 120);
+  assert.equal(payoutShare(400, { ruleType: 'fixed', fixedAmount: 90 }, 2), 180);
+  assert.equal(payoutShare(300, { ruleType: 'both', fixedAmount: 50, percentage: 50 }), 200);
+  assert.equal(payoutShare(33.33, { ruleType: 'percent', percentage: 33.33 }), 11.11);
 });
 
-test('repasse percentual respeita recebimento efetivo', () => {
-  assert.deepEqual(calculatePayout(200, { ruleType: 'percent', percentage: 60 }), {
-    grossAmount: 120,
-    deductionAmount: 80,
-    netAmount: 120,
-    ruleType: 'percent',
-  });
+test('repasse nunca supera o que foi pago e sem regra é zero', () => {
+  assert.equal(payoutShare(120, { ruleType: 'fixed', fixedAmount: 200 }), 120);
+  assert.equal(payoutShare(300, null), 0);
 });
 
-test('repasse fixo nunca supera o valor cobrado', () => {
-  assert.deepEqual(calculatePayout(120, { ruleType: 'fixed', fixedAmount: 200 }), {
-    grossAmount: 120,
-    deductionAmount: 0,
-    netAmount: 120,
-    ruleType: 'fixed',
-  });
-});
-
-test('repasse combinado soma fixo e percentual', () => {
-  assert.deepEqual(calculatePayout(300, { ruleType: 'both', fixedAmount: 50, percentage: 50 }), {
-    grossAmount: 200,
-    deductionAmount: 100,
-    netAmount: 200,
-    ruleType: 'both',
-  });
-});
-
-test('sem acordo não há repasse devido', () => {
-  assert.equal(calculatePayout(300, null).netAmount, 0);
+test('vale a regra do paciente e, entre duas, a mais nova na data', () => {
+  const base = { professionalId: 'ana', patientId: null, effectiveUntil: null, createdAt: '2026-01-01' };
+  const rules = [
+    { ...base, id: 'geral', effectiveFrom: '2026-01-01' },
+    { ...base, id: 'nova', effectiveFrom: '2026-06-01' },
+    { ...base, id: 'corrigida', effectiveFrom: '2026-06-01', createdAt: '2026-06-02' },
+    { ...base, id: 'paulo', patientId: 'paulo', effectiveFrom: '2026-01-01', effectiveUntil: '2026-07-31' },
+  ];
+  const at = (patientId, date) => ruleFor(rules, { professionalId: 'ana', patientId, date })?.id;
+  assert.equal(at('livia', '2026-03-10'), 'geral');
+  assert.equal(at('livia', '2026-06-10'), 'corrigida');
+  assert.equal(at('paulo', '2026-07-31T20:00:00Z'), 'paulo');
+  assert.equal(at('paulo', '2026-08-01T12:00:00Z'), 'corrigida');
+  assert.equal(at('livia', '2025-12-31'), undefined);
 });

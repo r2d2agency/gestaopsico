@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -12,7 +12,7 @@ import Dashboard from "./pages/Dashboard";
 import Pacientes from "./pages/Pacientes";
 
 import Agenda from "./pages/Agenda";
-import FinanceiroCompleto from "./pages/FinanceiroCompleto";
+import Financeiro from "./pages/Financeiro";
 import AiAssistant from "./pages/AiAssistant";
 import AppLayout from "./components/AppLayout";
 import PatientAppLayout from "./components/PatientAppLayout";
@@ -50,7 +50,6 @@ import CompletarCadastro from "./pages/CompletarCadastro";
 import ImportacaoDados from "./pages/ImportacaoDados";
 import RecursosPage from "./pages/Recursos";
 import Clinica from "./pages/Clinica";
-import Repasses from "./pages/Repasses";
 import Auditoria from "./pages/Auditoria";
 
 const queryClient = new QueryClient();
@@ -94,7 +93,7 @@ const App = () => (
               <Route path="/dashboard" element={<Dashboard />} />
               <Route path="/pacientes" element={<ProtectedRoute allowedRoles={["admin", "professional", "psychologist", "secretary", "secretary_financial", "superadmin"]}><Pacientes /></ProtectedRoute>} />
               <Route path="/agenda" element={<Agenda />} />
-              <Route path="/financeiro" element={<ProtectedRoute allowedRoles={["admin", "professional", "psychologist", "secretary", "secretary_financial", "financial", "superadmin"]}><FinanceiroCompleto /></ProtectedRoute>} />
+              <Route path="/financeiro" element={<ProtectedRoute allowedRoles={["admin", "professional", "psychologist", "secretary", "secretary_financial", "financial", "superadmin"]}><Financeiro /></ProtectedRoute>} />
               <Route path="/assistente-ia" element={<AiAssistant />} />
               <Route path="/whats-gleego" element={<ProtectedRoute allowedRoles={["admin", "superadmin"]}><WhatsGleego /></ProtectedRoute>} />
               <Route path="/mensagens" element={<Mensagens />} />
@@ -105,7 +104,7 @@ const App = () => (
               <Route path="/recursos" element={<RecursosPage />} />
               <Route path="/prontuarios" element={<ProtectedRoute allowedRoles={["admin", "professional", "psychologist", "superadmin"]}><Prontuarios /></ProtectedRoute>} />
               <Route path="/clinica" element={<ProtectedRoute allowedRoles={["admin", "professional", "superadmin"]}><Clinica /></ProtectedRoute>} />
-              <Route path="/repasses" element={<ProtectedRoute allowedRoles={["admin", "financial", "superadmin"]}><Repasses /></ProtectedRoute>} />
+              <Route path="/repasses" element={<Navigate to="/financeiro?aba=repasses" replace />} />
               <Route path="/auditoria" element={<ProtectedRoute allowedRoles={["admin", "superadmin"]}><Auditoria /></ProtectedRoute>} />
               <Route path="/relatorios" element={<Relatorios />} />
               <Route path="/teleatendimento" element={<Teleatendimento />} />

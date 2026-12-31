@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Users, Calendar, DollarSign, FileText, Heart, Video,
   BarChart3, Settings, LogOut, Sparkles, BellRing, Bot, ClipboardList, Shield,
   HelpCircle, MessageSquare, Building2, X, ChevronDown, FileUp,
-  MessagesSquare, Upload, Library, Wallet, ScrollText,
+  MessagesSquare, Upload, Library, ScrollText,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
@@ -26,7 +26,6 @@ const mainNav: NavItem[] = [
   { icon: Video, label: "Teleatendimento", path: "/teleatendimento", roles: ["admin", "professional", "psychologist", "superadmin"] },
   { icon: DollarSign, label: "Financeiro", path: "/financeiro", roles: ["admin", "professional", "psychologist", "secretary", "financial", "secretary_financial", "superadmin"] },
   { icon: Building2, label: "Clínica", path: "/clinica", roles: ["admin", "superadmin"] },
-  { icon: Wallet, label: "Repasses", path: "/repasses", roles: ["admin", "financial", "superadmin"] },
   { icon: ScrollText, label: "Auditoria", path: "/auditoria", roles: ["admin", "superadmin"] },
   { icon: ClipboardList, label: "Testes", path: "/testes", roles: ["admin", "professional", "psychologist", "superadmin"] },
   { icon: Sparkles, label: "Assistente IA", path: "/assistente-ia", roles: ["admin", "professional", "psychologist", "superadmin"] },

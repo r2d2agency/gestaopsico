@@ -7,11 +7,8 @@ const tenant = require('../tenant');
 const { logAudit } = require('../services/auditService');
 const { notifyUsers } = require('../services/notificationService');
 const {
-  accountStatus,
   ensureReceivableForAppointment,
-  monthRange,
   removeReceivableForAppointment,
-  today,
 } = require('../services/billingService');
 
 const router = express.Router();
@@ -563,86 +560,6 @@ router.post('/:id/reset-status', async (req, res) => {
     res.json({ message: 'Status revertido' });
   } catch (err) {
     res.status(500).json({ error: 'Erro ao reverter status', details: err.message });
-  }
-});
-
-// GET /api/consultas/sessions-by-patient?month=YYYY-MM
-// Returns patients grouped with their sessions in the month + status
-router.get('/sessions-by-patient/list', requireScope('private', 'clinic'), async (req, res) => {
-  try {
-    const { month } = req.query;
-    const scopeWhere = agendaWhere(req.access, req.query?.professionalId || req.query?.professional_id);
-    if (!scopeWhere) return res.status(403).json({ error: 'Sem permissão para ver esta agenda' });
-    if (!tenant.accountWhere(req.access)) return res.status(403).json({ error: 'Sem permissão para ver cobranças' });
-    const reportMonth = month || today().slice(0, 7);
-
-    const appointments = await prisma.appointment.findMany({
-      where: {
-        ...scopeWhere,
-        date: monthRange(reportMonth),
-        type: { not: 'blocked' },
-      },
-      include: {
-        patient: { select: { id: true, name: true, sessionValue: true, billingMode: true } },
-        couple: { select: { id: true, name: true } },
-        account: true,
-      },
-      orderBy: [{ date: 'asc' }, { time: 'asc' }],
-    });
-
-    // Cada cobrança entra uma vez nos totais, mesmo com várias sessões.
-    const counted = new Set();
-
-    // Group by patient/couple
-    const groups = {};
-    for (const apt of appointments) {
-      const key = apt.patientId || apt.coupleId || 'unknown';
-      if (!groups[key]) {
-        groups[key] = {
-          id: key,
-          name: apt.patient?.name || apt.couple?.name || 'Sem paciente',
-          billingMode: apt.patient?.billingMode || 'per_session',
-          sessionValue: apt.patient?.sessionValue ? Number(apt.patient.sessionValue) : null,
-          sessions: [],
-          totals: { attended: 0, missed: 0, pending: 0, totalValue: 0, paidValue: 0, dueValue: 0 },
-        };
-      }
-      const acct = apt.account && tenant.canReadAccount(req.access, apt.account) ? apt.account : null;
-      const value = apt.value
-        ? Number(apt.value)
-        : (apt.patient?.sessionValue ? Number(apt.patient.sessionValue) : 0);
-      const session = {
-        id: apt.id,
-        date: apt.date,
-        time: apt.time,
-        duration: apt.duration,
-        type: apt.type,
-        mode: apt.mode,
-        status: apt.status, // scheduled, completed, missed_charged, missed_free, cancelled
-        attended: apt.attended,
-        value,
-        accountId: acct?.id || null,
-        accountStatus: acct ? accountStatus(acct) : null,
-        accountPaidAt: acct?.paidAt || null,
-      };
-      groups[key].sessions.push(session);
-      if (apt.attended) groups[key].totals.attended += 1;
-      else if (apt.status === 'missed_charged' || apt.status === 'missed_free') groups[key].totals.missed += 1;
-      else groups[key].totals.pending += 1;
-      if (acct && acct.status !== 'cancelled' && !counted.has(acct.id)) {
-        counted.add(acct.id);
-        groups[key].totals.totalValue += Number(acct.value);
-        if (acct.status === 'paid') groups[key].totals.paidValue += Number(acct.value);
-        else groups[key].totals.dueValue += Number(acct.value);
-      }
-    }
-
-    res.json({
-      month: reportMonth,
-      patients: Object.values(groups).sort((a, b) => a.name.localeCompare(b.name)),
-    });
-  } catch (err) {
-    res.status(500).json({ error: 'Erro ao listar sessões por paciente', details: err.message });
   }
 });
 

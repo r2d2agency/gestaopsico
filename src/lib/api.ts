@@ -141,31 +141,6 @@ export const consultasApi = {
   resetStatus: (id: string) => apiRequest<{ message: string }>(`/consultas/${id}/reset-status`, { method: "POST" }),
   approve: (id: string) => apiRequest(`/consultas/${id}/approve`, { method: "POST" }),
   reject: (id: string) => apiRequest(`/consultas/${id}/reject`, { method: "POST" }),
-  sessionsByPatient: (month?: string) =>
-    apiRequest<{
-      month: string;
-      patients: Array<{
-        id: string;
-        name: string;
-        billingMode: string;
-        sessionValue: number | null;
-        sessions: Array<{
-          id: string;
-          date: string;
-          time: string;
-          duration: number;
-          type: string;
-          mode: string;
-          status: string;
-          attended: boolean;
-          value: number;
-          accountId: string | null;
-          accountStatus: string | null;
-          accountPaidAt: string | null;
-        }>;
-        totals: { attended: number; missed: number; pending: number; totalValue: number; paidValue: number; dueValue: number };
-      }>;
-    }>(`/consultas/sessions-by-patient/list${month ? `?month=${month}` : ""}`),
 };
 
 // Casais
@@ -206,20 +181,8 @@ export const financeiroApi = {
 
 // Invoices / Faturas
 export const invoicesApi = {
-  patientSessions: (patientId: string, params?: Record<string, string>) =>
-    apiRequest<any[]>(`/invoices/patient-sessions/${patientId}${params ? `?${new URLSearchParams(params)}` : ""}`),
   generate: (data: { patientId: string; sessionIds: string[]; description?: string; dueDate?: string; paymentMethod?: string }) =>
     apiRequest<any>("/invoices/generate", { method: "POST", body: data }),
-  monthlyReport: (month?: string) =>
-    apiRequest<any>(`/invoices/monthly-report${month ? `?month=${month}` : ""}`),
-};
-
-// Import
-export const importApi = {
-  csv: (data: { rows: { date: string; description: string; value: string; category?: string }[]; bankName?: string; accountName?: string }) =>
-    apiRequest<{ imported: number; total: number; message: string }>("/import/csv", { method: "POST", body: data }),
-  ofx: (data: { content: string; bankName?: string }) =>
-    apiRequest<{ imported: number; total: number; balance: number | null; message: string }>("/import/ofx", { method: "POST", body: data }),
 };
 
 // Events

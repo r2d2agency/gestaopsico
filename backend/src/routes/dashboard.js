@@ -4,7 +4,7 @@ const { authMiddleware } = require('../middleware/auth');
 
 const { loadAccess } = require('../middleware/access');
 const tenant = require('../tenant');
-const { accountStatusWhere, monthRange } = require('../services/billingService');
+const { accountStatusWhere, paidInMonth } = require('../services/billingService');
 
 const router = express.Router();
 const prisma = require('../db');
@@ -35,7 +35,7 @@ router.get('/summary', async (req, res) => {
         orderBy: { date: 'asc' },
         include: { patient: { select: { name: true } } }
       }),
-      sumReceivable({ status: 'paid', paidAt: { gte: monthRange().gte } }),
+      sumReceivable(paidInMonth()),
       sumReceivable(accountStatusWhere('open')),
     ]);
 

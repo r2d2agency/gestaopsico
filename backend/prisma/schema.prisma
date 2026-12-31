@@ -547,6 +547,7 @@ model Account {
   /// Primeiro dia do mês, só nas mensalidades geradas pelo sistema.
   referenceMonth DateTime? @map("reference_month") @db.Date
   appointments   Appointment[]
+  payoutItem     PayoutItem?
   importBatchId  String?  @map("import_batch_id") @db.Uuid
   importBatch    ImportBatch? @relation(fields: [importBatchId], references: [id])
   scope          String   @default("private") @db.VarChar(20)
@@ -790,8 +791,12 @@ model PayoutItem {
   organizationId String       @map("organization_id") @db.Uuid
   professionalId String       @map("professional_id") @db.Uuid
   professional   User         @relation("payoutProfessional", fields: [professionalId], references: [id])
-  appointmentId  String       @map("appointment_id") @db.Uuid
-  appointment    Appointment  @relation(fields: [appointmentId], references: [id])
+  /// Só nos fechamentos antigos, que eram por sessão.
+  appointmentId  String?      @map("appointment_id") @db.Uuid
+  appointment    Appointment? @relation(fields: [appointmentId], references: [id], onDelete: Restrict)
+  /// Cobrança repassada: cada uma, uma vez só.
+  accountId      String?      @unique @map("account_id") @db.Uuid
+  account        Account?     @relation(fields: [accountId], references: [id])
   patientId      String?      @map("patient_id") @db.Uuid
   patient        Patient?     @relation(fields: [patientId], references: [id])
   sessionDate    DateTime     @map("session_date") @db.Date
