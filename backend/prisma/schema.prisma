@@ -81,6 +81,8 @@ model Organization {
   auditEvents   AuditEvent[]
   notifications Notification[]
   gleegoAccesses GleegoAccess[]
+  messageSetting MessageSetting?
+  outboundMessages OutboundMessage[]
 
   @@map("organizations")
 }
@@ -101,9 +103,49 @@ model GleegoAccess {
   createdBy        String?      @map("created_by") @db.Uuid
   createdAt        DateTime     @default(now()) @map("created_at")
   updatedAt        DateTime     @default(now()) @updatedAt @map("updated_at")
+  messageSettings  MessageSetting[]
 
   @@index([organizationId])
   @@map("gleego_accesses")
+}
+
+/// Envio de mensagens pelo Whats Gleego: por qual agente saem e o lembrete de consulta.
+model MessageSetting {
+  organizationId    String        @id @map("organization_id") @db.Uuid
+  organization      Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  accessId          String?       @map("access_id") @db.Uuid
+  access            GleegoAccess? @relation(fields: [accessId], references: [id], onDelete: SetNull)
+  reminderEnabledAt DateTime?     @map("reminder_enabled_at")
+  reminderHours     Int           @default(24) @map("reminder_hours")
+  reminderText      String        @map("reminder_text")
+  updatedAt         DateTime      @default(now()) @updatedAt @map("updated_at")
+
+  @@map("message_settings")
+}
+
+/// Mensagem para o paciente. status: scheduled, sending, sent, failed, cancelled.
+model OutboundMessage {
+  id             String       @id @default(uuid()) @db.Uuid
+  organizationId String       @map("organization_id") @db.Uuid
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  patientId      String       @map("patient_id") @db.Uuid
+  patient        Patient      @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  appointmentId  String?      @map("appointment_id") @db.Uuid
+  reminderKey    String?      @unique @map("reminder_key") @db.VarChar(120)
+  kind           String       @db.VarChar(10)
+  body           String
+  variables      Json?
+  sendAt         DateTime     @map("send_at")
+  status         String       @default("scheduled") @db.VarChar(12)
+  claimedAt      DateTime?    @map("claimed_at")
+  sentAt         DateTime?    @map("sent_at")
+  error          String?
+  createdBy      String?      @map("created_by") @db.Uuid
+  createdAt      DateTime     @default(now()) @map("created_at")
+
+  @@index([organizationId, status, sendAt])
+  @@index([patientId])
+  @@map("outbound_messages")
 }
 
 model OrganizationSetting {
@@ -313,6 +355,8 @@ model Patient {
   invoices           Invoice[]
   payoutItems        PayoutItem[]
   compensationAgreements CompensationAgreement[] @relation("compensationPatient")
+  messagesOptOut     Boolean           @default(false) @map("messages_opt_out")
+  outboundMessages   OutboundMessage[]
 
   @@unique([cpf, professionalId])
   @@index([scope])

@@ -12,6 +12,7 @@ const {
   ACTIVE_STATUSES, GleegoError, addDays, bookingRules, clinicNow, dayKey, freeSlots,
   hashKey, parseDay, phoneKey, publicAppointment, toMinutes,
 } = require('../services/gleegoService');
+const { claimDue } = require('../services/messageService');
 
 const router = express.Router();
 const MAX_AGENDA_DAYS = 62;
@@ -295,6 +296,42 @@ router.post('/consultas/:id/cancelar', only('agent'), handle(async (req, res) =>
     appointment.id, appointment.professionalId, sessionBillingValue(appointment, appointment.patient), prisma,
   );
   await finish(req, appointment, 'gleego.appointment_cancelled', 'Consulta cancelada pelo Whats Gleego');
+  res.json({ ok: true });
+}));
+
+/** Só o agente escolhido pela clínica envia mensagens. */
+async function senderSettings(req) {
+  const settings = await prisma.messageSetting.findUnique({ where: { organizationId: req.access.organizationId } });
+  return settings?.accessId === req.gleego.access.id ? settings : null;
+}
+
+// Entrega ao Whats Gleego as mensagens que já podem sair
+router.post('/mensagens/retirar', only('agent'), handle(async (req, res) => {
+  const settings = await senderSettings(req);
+  if (!settings) return res.json({ mensagens: [] });
+  const { access, agendas, rules } = req.gleego;
+  const mensagens = await prisma.$transaction((tx) => claimDue(tx, {
+    settings, organizationId: access.organizationId, professionalIds: agendas.map((a) => a.id),
+    timezone: rules.timezone, clinic: access.organization.settings?.businessName || access.organization.name,
+  }), { timeout: 20000 });
+  return res.json({ mensagens });
+}));
+
+// Recebe o resultado dos envios
+router.post('/mensagens/resultados', only('agent'), handle(async (req, res) => {
+  const results = Array.isArray(req.body?.resultados) ? req.body.resultados.slice(0, 100) : [];
+  if (await senderSettings(req)) {
+    for (const { id, status, erro } of results) {
+      if (!/^[0-9a-f-]{36}$/i.test(String(id)) || !['enviada', 'falhou'].includes(status)) continue;
+      const sent = status === 'enviada';
+      await prisma.outboundMessage.updateMany({
+        where: { id, organizationId: req.access.organizationId, status: { in: ['sending', 'failed'] } },
+        data: sent
+          ? { status: 'sent', sentAt: new Date(), error: null }
+          : { status: 'failed', error: String(erro || 'Falha no envio').slice(0, 500) },
+      });
+    }
+  }
   res.json({ ok: true });
 }));
 

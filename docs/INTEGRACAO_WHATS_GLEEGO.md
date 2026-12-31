@@ -25,9 +25,21 @@ Endereço: `https://<domínio>/api/integracoes/gleego/v1`. Toda chamada leva o c
 | `POST /consultas/:id/remarcar` | agente | `telefone`, `data`, `hora` |
 | `POST /consultas/:id/cancelar` | agente | `telefone` |
 
+| `POST /mensagens/retirar` | agente | |
+| `POST /mensagens/resultados` | agente | `resultados: [{ id, status, erro }]`, com `status` `enviada` ou `falhou` |
+
 Datas em `AAAA-MM-DD`, horas em `HH:MM`, no fuso informado por `/conexao`.
 
 **O `telefone` deve ser o número de quem está na conversa, preenchido pelo sistema.** Se o modelo de IA puder escolher esse valor, um paciente consegue ver ou cancelar a consulta de outro.
+
+## Mensagens agendadas
+
+A clínica agenda mensagens e liga o lembrete de consulta na tela **Mensagens de WhatsApp**, e escolhe um agente para enviar. A cada minuto o Whats Gleego chama `/mensagens/retirar` com a chave desse agente e recebe `{ mensagens: [{ id, tipo, telefone, nome, texto, variaveis }] }`. Outros agentes recebem a lista vazia.
+
+- `tipo` é `lembrete` ou `avulsa`. `variaveis` serve para preencher modelos aprovados da Meta.
+- Sem resultado em 10 minutos, a mesma mensagem é oferecida de novo com o mesmo `id`. Quem envia deve guardar o `id` para não repetir.
+- Mensagens com mais de 12 horas de atraso são marcadas como não enviadas.
+- O lembrete é calculado da agenda na hora do envio, então remarcar ou cancelar a consulta já o corrige.
 
 ## Erros
 

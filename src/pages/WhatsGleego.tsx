@@ -23,7 +23,7 @@ const sections: { kind: GleegoKind; title: string; description: string; icon: ty
   {
     kind: "agent",
     title: "Agentes de IA",
-    description: "Consultam horários livres, agendam, remarcam e cancelam nas agendas escolhidas. Não veem a lista de pacientes.",
+    description: "Consultam horários livres, agendam, remarcam e cancelam nas agendas escolhidas. Também podem enviar as mensagens que a clínica agendar.",
     icon: Bot,
     add: "Liberar agente",
     placeholder: "Ex.: Agente de agendamento",

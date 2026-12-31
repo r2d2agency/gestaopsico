@@ -25,6 +25,7 @@ import AdminAiAgents from "./pages/admin/AdminAiAgents";
 import AdminAiProviders from "./pages/admin/AdminAiProviders";
 import AdminBranding from "./pages/admin/AdminBranding";
 import WhatsGleego from "./pages/WhatsGleego";
+import MensagensWhats from "./pages/MensagensWhats";
 import Documentos from "./pages/Documentos";
 import Configuracoes from "./pages/Configuracoes";
 import TestManager from "./pages/TestManager";
@@ -97,6 +98,7 @@ const App = () => (
               <Route path="/assistente-ia" element={<AiAssistant />} />
               <Route path="/whats-gleego" element={<ProtectedRoute allowedRoles={["admin", "superadmin"]}><WhatsGleego /></ProtectedRoute>} />
               <Route path="/mensagens" element={<Mensagens />} />
+              <Route path="/mensagens-whats" element={<ProtectedRoute allowedRoles={["admin", "professional", "psychologist", "secretary", "secretary_financial", "superadmin"]}><MensagensWhats /></ProtectedRoute>} />
               <Route path="/documentos" element={<Documentos />} />
               <Route path="/testes" element={<TestManager />} />
               <Route path="/casais" element={<CasaisPage />} />

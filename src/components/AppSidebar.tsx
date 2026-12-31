@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   LayoutDashboard, Users, Calendar, DollarSign, FileText, Heart, Video,
-  BarChart3, Settings, LogOut, Sparkles, Bot, ClipboardList, Shield,
+  BarChart3, Settings, LogOut, Sparkles, BellRing, Bot, ClipboardList, Shield,
   HelpCircle, MessageSquare, Building2, X, ChevronDown, FileUp,
   MessagesSquare, Upload, Library, Wallet, ScrollText,
 } from "lucide-react";
@@ -37,6 +37,7 @@ const mainNav: NavItem[] = [
 ];
 
 const commNav: NavItem[] = [
+  { icon: BellRing, label: "Mensagens de WhatsApp", path: "/mensagens-whats", roles: ["admin", "professional", "psychologist", "secretary", "secretary_financial", "superadmin"] },
   { icon: MessageSquare, label: "Mensagens no App", path: "/mensagens", roles: ["admin", "professional", "psychologist", "secretary", "secretary_financial", "superadmin"] },
   { icon: FileUp, label: "Envio de Documentos", path: "/documentos", roles: ["admin", "professional", "psychologist", "superadmin"] },
 ];
