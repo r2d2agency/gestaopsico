@@ -73,7 +73,17 @@ export const auditApi = {
   },
 };
 
+export interface AppNotification {
+  id: string;
+  type: string;
+  title: string;
+  body: string | null;
+  readAt: string | null;
+  createdAt: string;
+}
+
 export const notificationsApi = {
-  list: () => apiRequest("/notifications"),
+  list: () => apiRequest<AppNotification[]>("/notifications"),
+  markAllRead: () => apiRequest("/notifications/read-all", { method: "PATCH" }),
   markRead: (id: string) => apiRequest(`/notifications/${id}/read`, { method: "PATCH" }),
 };

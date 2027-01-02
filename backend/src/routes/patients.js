@@ -352,15 +352,49 @@ router.put('/:id', async (req, res) => {
 });
 
 // DELETE /api/pacientes/:id
+// PATCH /api/pacientes/:id/archive - sai das listas de escolha; nada é apagado
+router.patch('/:id/archive', async (req, res) => {
+  try {
+    const existing = await assertPatientOwnership(req.access, req.params.id, 'patient:manage');
+    if (!existing) return res.status(404).json({ error: 'Paciente não encontrado' });
+    const archived = req.body?.archived !== false;
+    await prisma.patient.update({ where: { id: existing.id }, data: { status: archived ? 'inactive' : 'active' } });
+    await logAudit(req, archived ? 'patient.archived' : 'patient.restored', 'Patient', existing.id, { scope: existing.scope });
+    const today = new Date();
+    today.setUTCHours(0, 0, 0, 0);
+    const futureAppointments = archived
+      ? await prisma.appointment.count({ where: { patientId: existing.id, date: { gte: today }, status: { in: ['scheduled', 'confirmed', 'pending'] } } })
+      : 0;
+    res.json({ id: existing.id, futureAppointments });
+  } catch (err) {
+    res.status(500).json({ error: 'Erro ao arquivar paciente', details: err.message });
+  }
+});
+
+/** Tudo o que se perderia ou ficaria sem dono se o cadastro fosse apagado. */
+const PATIENT_HISTORY = [
+  'appointments', 'records', 'payments', 'accounts', 'invoices', 'payoutItems', 'couplesAs1', 'couplesAs2', 'moodEntries',
+  'testAssignments', 'portalMessages', 'telehealthSessions', 'goals', 'tasks', 'eventParticipations', 'outboundMessages',
+  'compensationAgreements', 'userAccounts',
+];
+
+// DELETE /api/pacientes/:id - só cadastro feito por engano, sem nenhum histórico
 router.delete('/:id', async (req, res) => {
   try {
     const existing = await assertPatientOwnership(req.access, req.params.id, 'patient:manage');
     if (!existing) return res.status(404).json({ error: 'Paciente não encontrado' });
+    const patient = await prisma.patient.findUnique({
+      where: { id: existing.id },
+      include: { _count: { select: Object.fromEntries(PATIENT_HISTORY.map((key) => [key, true])) } },
+    });
+    const hasHistory = PATIENT_HISTORY.some((key) => patient._count[key] > 0)
+      || tenant.CLINICAL_PATIENT_FIELDS.some((key) => patient[key]?.length > 0);
+    if (hasHistory) return res.status(409).json({ error: 'Este paciente tem histórico e não pode ser excluído. Deixe-o arquivado.' });
     await prisma.patient.delete({ where: { id: existing.id } });
     await logAudit(req, 'patient.deleted', 'Patient', existing.id, { scope: existing.scope });
     res.json({ message: 'Paciente removido' });
   } catch (err) {
-    res.status(500).json({ error: 'Erro ao remover paciente' });
+    res.status(500).json({ error: 'Erro ao remover paciente', details: err.message });
   }
 });
 

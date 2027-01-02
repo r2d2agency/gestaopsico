@@ -1,5 +1,5 @@
 import { useState, useMemo } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { pacientesApi, consultasApi, casaisApi, type Consulta } from "@/lib/api";
 import { recordsApi, type RecordData } from "@/lib/recordsApi";
@@ -47,7 +47,12 @@ const EMPTY_FORM = {
 
 type TypeFilter = "all" | "individual" | "couple";
 
+/** Cada navegação abre a tela do zero: é o que troca de paciente quando a busca do topo é usada aqui dentro. */
 export default function Prontuarios() {
+  return <ProntuariosScreen key={useLocation().key} />;
+}
+
+function ProntuariosScreen() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();

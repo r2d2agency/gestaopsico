@@ -530,7 +530,7 @@ export default function TestManager() {
                 <Select value={selectedPatient} onValueChange={setSelectedPatient}>
                   <SelectTrigger><SelectValue placeholder="Selecione o paciente" /></SelectTrigger>
                   <SelectContent>
-                    {patientList.map((p: any) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
+                    {patientList.filter((p: any) => p.status !== "inactive").map((p: any) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
                   </SelectContent>
                 </Select>
               </div>

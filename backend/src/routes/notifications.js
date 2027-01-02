@@ -21,6 +21,18 @@ router.get('/', async (req, res) => {
   }
 });
 
+router.patch('/read-all', async (req, res) => {
+  try {
+    const { count } = await prisma.notification.updateMany({
+      where: { userId: req.access.userId, readAt: null },
+      data: { readAt: new Date() },
+    });
+    res.json({ count });
+  } catch (err) {
+    res.status(500).json({ error: 'Erro ao atualizar notificações', details: err.message });
+  }
+});
+
 router.patch('/:id/read', async (req, res) => {
   try {
     const notification = await prisma.notification.updateMany({

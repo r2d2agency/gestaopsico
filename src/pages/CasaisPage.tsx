@@ -191,7 +191,7 @@ export default function CasaisPage() {
               <Select value={p1} onValueChange={setP1}>
                 <SelectTrigger><SelectValue placeholder="Selecione" /></SelectTrigger>
                 <SelectContent>
-                  {patientList.filter((p: any) => p.id !== p2).map((p: any) => (
+                  {patientList.filter((p: any) => p.id !== p2 && (p.status !== "inactive" || p.id === p1)).map((p: any) => (
                     <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
                   ))}
                 </SelectContent>
@@ -202,7 +202,7 @@ export default function CasaisPage() {
               <Select value={p2} onValueChange={setP2}>
                 <SelectTrigger><SelectValue placeholder="Selecione" /></SelectTrigger>
                 <SelectContent>
-                  {patientList.filter((p: any) => p.id !== p1).map((p: any) => (
+                  {patientList.filter((p: any) => p.id !== p1 && (p.status !== "inactive" || p.id === p2)).map((p: any) => (
                     <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
                   ))}
                 </SelectContent>

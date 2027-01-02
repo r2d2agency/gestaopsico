@@ -9,6 +9,8 @@ const LINKS = {
   user: { organization: ['organization', 'organizationId'] },
   couple: { patient1: ['patient', 'patient1Id'], patient2: ['patient', 'patient2Id'], professional: ['user', 'professionalId'] },
   clinicMember: { user: ['user', 'userId'] },
+  patient: { professional: ['user', 'professionalId'] },
+  patientPortalMessage: { patient: ['patient', 'patientId'], professional: ['user', 'professionalId'] },
 };
 const MANY = { patient: { clinicLinks: ['patientClinicLink', 'patientId'] }, user: { clinicMemberships: ['clinicMember', 'userId'] }, couple: { records: ['record', 'coupleId'], appointments: ['appointment', 'coupleId'] } };
 const rows = (model) => (db[model] ||= []);
@@ -31,6 +33,7 @@ function matches(model, row, where = {}) {
     if ('in' in cond) return cond.in.includes(value);
     if ('notIn' in cond) return !cond.notIn.includes(value);
     if ('not' in cond) return value !== cond.not;
+    if ('gte' in cond) return value >= cond.gte;
     throw new Error(`filtro ${key} sem suporte no teste`);
   });
 }
@@ -77,7 +80,7 @@ const app = express();
 app.use(express.json());
 const routes = {
   auth: 'auth', team: 'team', clinic: 'clinic', settings: 'settings', org: 'orgSettings', casais: 'couples', portal: 'patientPortal', ai: 'aiAgents',
-  tele: 'telehealth', tests: 'tests', admin: 'admin', eventos: 'events', recursos: 'resources', pacientes: 'patients', prontuarios: 'records',
+  tele: 'telehealth', tests: 'tests', admin: 'admin', eventos: 'events', recursos: 'resources', pacientes: 'patients', prontuarios: 'records', messages: 'messages', avisos: 'notifications',
 };
 for (const [path, file] of Object.entries(routes)) app.use(`/${path}`, require(`../src/routes/${file}`));
 const server = http.createServer(app);
@@ -355,4 +358,52 @@ test('superadmin: equipe e pacientes em listas separadas, e ninguém muda a pró
   assert.equal((await call('super', 'PATCH', '/admin/users/super/status', { status: 'inactive' })).status, 400);
   assert.equal((await call('super', 'PATCH', '/admin/users/super/role', { role: 'admin' })).status, 400);
   assert.equal((await call('dono', 'GET', '/admin/users')).status, 403);
+});
+
+test('diário do portal: só quem vê prontuário lê, responde ou marca como lido', async () => {
+  db.patientPortalMessage = [{ id: 'm1', patientId: 'p1', professionalId: 'psi', sender: 'patient', type: 'text', content: 'segredo', isDiary: true, readAt: null }];
+  for (const id of ['sec', 'fin']) {
+    assert.equal((await call(id, 'GET', '/messages')).status, 403);
+    assert.equal((await call(id, 'GET', '/messages/p1')).status, 403);
+    assert.equal((await call(id, 'PATCH', '/messages/p1/read')).status, 403);
+    assert.equal((await call(id, 'POST', '/messages/p1', { type: 'text', content: 'oi' })).status, 403);
+  }
+  assert.equal(db.patientPortalMessage[0].readAt, null);
+  assert.equal((await call('psi', 'GET', '/messages/p1')).body[0].content, 'segredo');
+  assert.equal((await call('dono', 'GET', '/messages/p1')).status, 200);
+  assert.equal((await call('psi2', 'GET', '/messages/p1')).status, 404);
+  assert.equal((await call('donoB', 'GET', '/messages/p1')).status, 404);
+});
+
+test('áudio do diário: secretária e financeiro não abrem nem pelo endereço', async () => {
+  db.patientPortalMessage = [{ id: 'm1', patientId: 'p1', professionalId: 'psi', sender: 'patient', type: 'audio', content: 'data:audio/webm;base64,QUJD', mimeType: 'audio/webm' }];
+  for (const id of ['sec', 'fin', 'psi2', 'donoB']) assert.equal((await call(id, 'GET', '/portal/messages/m1/audio')).status, 404);
+});
+
+test('paciente: arquivar guarda tudo; excluir só cadastro sem histórico', async () => {
+  const p1 = db.patient.find((p) => p.id === 'p1');
+  p1._count = { records: 1 };
+  db.appointment = [{ id: 'a1', patientId: 'p1', status: 'scheduled', date: new Date(Date.now() + 864e5) }, { id: 'a2', patientId: 'p1', status: 'completed', date: new Date(0) }];
+  const archived = await call('sec', 'PATCH', '/pacientes/p1/archive', { archived: true });
+  assert.equal(archived.body.futureAppointments, 1);
+  assert.equal(p1.status, 'inactive');
+  assert.equal((await call('sec', 'DELETE', '/pacientes/p1')).status, 409);
+  assert.equal((await call('dono', 'DELETE', '/pacientes/p1')).status, 409);
+  assert.ok(db.patient.includes(p1));
+  await call('sec', 'PATCH', '/pacientes/p1/archive', { archived: false });
+  assert.equal(p1.status, 'active');
+  Object.assign(db.patient.find((p) => p.id === 'p2'), { _count: {}, clinicalNotes: 'nota' });
+  assert.equal((await call('dono', 'DELETE', '/pacientes/p2')).status, 409);
+  db.patient.find((p) => p.id === 'p3')._count = {};
+  assert.equal((await call('sec', 'DELETE', '/pacientes/p3')).status, 200);
+  assert.equal((await call('fin', 'PATCH', '/pacientes/p2/archive', { archived: true })).status, 404);
+  assert.equal((await call('dono', 'PATCH', '/pacientes/pB/archive', { archived: true })).status, 404);
+});
+
+test('avisos: cada um marca só os próprios como lidos', async () => {
+  db.notification = [{ id: 'n1', userId: 'psi', readAt: null }, { id: 'n2', userId: 'psi2', readAt: null }];
+  assert.equal((await call('psi', 'PATCH', '/avisos/read-all')).body.count, 1);
+  assert.ok(db.notification[0].readAt);
+  assert.equal(db.notification[1].readAt, null);
+  assert.equal((await call('psi', 'PATCH', '/avisos/n2/read')).status, 404);
 });

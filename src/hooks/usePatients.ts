@@ -42,15 +42,30 @@ export function useUpdatePatient() {
   });
 }
 
+export function useArchivePatient() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, archived }: { id: string; archived: boolean }) => pacientesApi.archive(id, archived),
+    onSuccess: ({ futureAppointments: n }, { archived }) => {
+      qc.invalidateQueries({ queryKey: ["patients"] });
+      toast({
+        title: archived ? "Paciente arquivado!" : "Paciente reativado!",
+        description: n ? `${n === 1 ? "Uma consulta futura continua" : `${n} consultas futuras continuam`} na agenda. Cancele por lá, se for o caso.` : undefined,
+      });
+    },
+    onError: (err: Error) => toast({ title: "Não foi possível salvar", description: err.message, variant: "destructive" }),
+  });
+}
+
 export function useDeletePatient() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => pacientesApi.delete(id),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["patients"] });
-      toast({ title: "Paciente removido" });
+      toast({ title: "Cadastro excluído!" });
     },
     onError: (err: Error) =>
-      toast({ title: "Erro ao remover", description: err.message, variant: "destructive" }),
+      toast({ title: "Não foi possível excluir", description: err.message, variant: "destructive" }),
   });
 }

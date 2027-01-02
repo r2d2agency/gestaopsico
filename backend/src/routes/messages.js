@@ -1,30 +1,19 @@
 const express = require('express');
 
 const { authMiddleware } = require('../middleware/auth');
-const { loadAccess } = require('../middleware/access');
-const { hasPermission } = require('../permissions');
+const { loadAccess, requireCapability } = require('../middleware/access');
 
 const router = express.Router();
 const prisma = require('../db');
 
 router.use(authMiddleware);
-router.use(loadAccess);
-
-async function getRequesterContext(userId) {
-  return prisma.user.findUnique({
-    where: { id: userId },
-    select: { id: true, role: true, organizationId: true },
-  });
-}
-
-function canAccessMessages(role) {
-  return ['professional', 'psychologist', 'admin', 'superadmin', 'secretary', 'financial', 'secretary_financial'].includes(role);
-}
+// Tudo o que o paciente escreve no portal é diário: só quem pode ver prontuário lê.
+router.use(loadAccess, requireCapability('record:read'));
 
 function buildMessageWhere(context) {
   if (!context) return null;
   if (context.accountRole === 'superadmin') return {};
-  if (['admin', 'secretary', 'financial', 'secretary_financial'].includes(context.accountRole) && context.organizationId) {
+  if (context.accountRole === 'admin' && context.organizationId) {
     return {
       professional: {
         organizationId: context.organizationId,
@@ -46,7 +35,7 @@ async function resolveConversationProfessionalId(patientId, context) {
       id: patientId,
       ...(context.accountRole === 'superadmin'
         ? {}
-        : ['admin', 'secretary', 'financial', 'secretary_financial'].includes(context.accountRole) && context.organizationId
+        : context.accountRole === 'admin' && context.organizationId
           ? { professional: { organizationId: context.organizationId } }
           : { professionalId: context.userId }),
     },
@@ -58,10 +47,6 @@ async function resolveConversationProfessionalId(patientId, context) {
 
 router.get('/', async (req, res) => {
   try {
-    if (!req.access || !canAccessMessages(req.access.accountRole)) {
-      return res.status(403).json({ error: 'Acesso negado' });
-    }
-
     const messages = await prisma.patientPortalMessage.findMany({
       where: buildMessageWhere(req.access),
       include: {
@@ -98,10 +83,6 @@ router.get('/', async (req, res) => {
 
 router.get('/unread-count', async (req, res) => {
   try {
-    if (!req.access || !canAccessMessages(req.access.accountRole)) {
-      return res.status(403).json({ error: 'Acesso negado' });
-    }
-
     const count = await prisma.patientPortalMessage.count({
       where: {
         ...buildMessageWhere(req.access),
@@ -118,10 +99,6 @@ router.get('/unread-count', async (req, res) => {
 
 router.get('/:patientId', async (req, res) => {
   try {
-    if (!req.access || !canAccessMessages(req.access.accountRole)) {
-      return res.status(403).json({ error: 'Acesso negado' });
-    }
-
     const patient = await resolveConversationProfessionalId(req.params.patientId, req.access);
     if (!patient) return res.status(404).json({ error: 'Paciente não encontrado' });
 
@@ -141,10 +118,6 @@ router.get('/:patientId', async (req, res) => {
 
 router.post('/:patientId', async (req, res) => {
   try {
-    if (!req.access || !canAccessMessages(req.access.accountRole)) {
-      return res.status(403).json({ error: 'Acesso negado' });
-    }
-
     const { type, content, fileName, mimeType } = req.body;
     if (!type || !content) {
       return res.status(400).json({ error: 'type e content são obrigatórios' });
@@ -174,10 +147,6 @@ router.post('/:patientId', async (req, res) => {
 
 router.patch('/:patientId/read', async (req, res) => {
   try {
-    if (!req.access || !canAccessMessages(req.access.accountRole)) {
-      return res.status(403).json({ error: 'Acesso negado' });
-    }
-
     const patient = await resolveConversationProfessionalId(req.params.patientId, req.access);
     if (!patient) return res.status(404).json({ error: 'Paciente não encontrado' });
 

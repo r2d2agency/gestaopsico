@@ -101,9 +101,9 @@ export default function Mensagens() {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-display font-bold text-foreground">Mensagens</h1>
+          <h1 className="text-2xl font-display font-bold text-foreground">Diário dos pacientes</h1>
           <p className="text-sm text-muted-foreground">
-            {totalUnread > 0 ? `${totalUnread} mensage${totalUnread > 1 ? "ns" : "m"} não lida${totalUnread > 1 ? "s" : ""}` : "Conversas com pacientes"}
+            {totalUnread > 0 ? `${totalUnread} mensage${totalUnread > 1 ? "ns" : "m"} não lida${totalUnread > 1 ? "s" : ""}` : "O que os pacientes escrevem e gravam no portal. Só quem vê prontuário tem acesso."}
           </p>
         </div>
       </div>

@@ -116,6 +116,8 @@ export const pacientesApi = {
   get: (id: string) => apiRequest<Patient>(`/pacientes/${id}`),
   create: (data: Partial<Patient>) => apiRequest<Patient>("/pacientes", { method: "POST", body: data }),
   update: (id: string, data: Partial<Patient>) => apiRequest<Patient>(`/pacientes/${id}`, { method: "PUT", body: data }),
+  archive: (id: string, archived: boolean) =>
+    apiRequest<{ id: string; futureAppointments: number }>(`/pacientes/${id}/archive`, { method: "PATCH", body: { archived } }),
   delete: (id: string) => apiRequest(`/pacientes/${id}`, { method: "DELETE" }),
   lookupCep: (cep: string) =>
     apiRequest<{ cep: string; street: string; complement: string; neighborhood: string; city: string; state: string }>(`/pacientes/cep/${cep}`),

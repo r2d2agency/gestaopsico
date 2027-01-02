@@ -18,7 +18,7 @@ function canAccessPortalMessage(user, message) {
   if (user.id === message.professionalId) return true;
   if (user.role === 'superadmin') return true;
 
-  return ['admin', 'secretary', 'financial', 'secretary_financial'].includes(user.role)
+  return user.role === 'admin'
     && !!user.organizationId
     && user.organizationId === message.professional?.organizationId;
 }

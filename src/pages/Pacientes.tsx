@@ -1,14 +1,14 @@
-import { useState, useCallback } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { motion } from "framer-motion";
 import {
-  Plus, Search, Filter, MoreHorizontal, Phone, Trash2, Edit,
+  Plus, Search, MoreHorizontal, Phone, Trash2, Edit, Archive, ArchiveRestore, Upload,
   Key, DollarSign, Copy, Loader2, CheckCircle2, XCircle, MapPin, FileText, Link2, Send
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PhoneInputInternational } from "@/components/PhoneInputInternational";
 import { Skeleton } from "@/components/ui/skeleton";
-import { usePatients, useCreatePatient, useDeletePatient, useUpdatePatient } from "@/hooks/usePatients";
+import { usePatients, useCreatePatient, useArchivePatient, useDeletePatient, useUpdatePatient } from "@/hooks/usePatients";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription
 } from "@/components/ui/dialog";
@@ -29,7 +29,7 @@ import { toast } from "@/hooks/use-toast";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { orgSettingsApi } from "@/lib/portalApi";
 import { apiRequest, pacientesApi, type Patient } from "@/lib/api";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import PortalAccessDialog from "@/components/PortalAccessDialog";
 import { useAuth } from "@/contexts/AuthContext";
 
@@ -99,7 +99,12 @@ export default function Pacientes() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const isSecretary = user?.role === "secretary" || user?.role === "secretary_financial";
-  const [search, setSearch] = useState("");
+  const [params] = useSearchParams();
+  const fromUrl = params.get("busca") || "";
+  const [search, setSearch] = useState(fromUrl);
+  useEffect(() => { if (fromUrl) setSearch(fromUrl); }, [fromUrl]); // busca do topo com a tela já aberta
+  const [view, setView] = useState<"active" | "inactive">("active");
+  const [archiving, setArchiving] = useState<Patient | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
@@ -121,6 +126,7 @@ export default function Pacientes() {
   const createPatient = useCreatePatient();
   const updatePatient = useUpdatePatient();
   const deletePatient = useDeletePatient();
+  const archivePatient = useArchivePatient();
 
   const set = (field: string, value: any) =>
     setForm(prev => ({ ...prev, [field]: value }));
@@ -274,18 +280,23 @@ export default function Pacientes() {
   const portalUrl = portalSlug
     ? `${window.location.origin}/p/${portalSlug}`
     : `${window.location.origin}/login`;
-  const patientList = Array.isArray(patients) ? patients : (patients as any)?.data || [];
+  const isArchived = (p: Patient) => p.status === "inactive";
+  const archivedCount = patients.filter(isArchived).length;
+  const patientList = patients.filter((p) => isArchived(p) === (view === "inactive"));
   const isPending = editingId ? updatePatient.isPending : createPatient.isPending;
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-display font-bold text-foreground">Pacientes</h1>
-          <p className="text-muted-foreground mt-1">{patientList.length} pacientes cadastrados</p>
+          <p className="text-muted-foreground mt-1">{patientList.length} {patientList.length === 1 ? "paciente" : "pacientes"}{view === "inactive" ? " no arquivo" : ""}</p>
         </div>
-        <div className="flex gap-2">
-          <Button variant="outline" size="sm" onClick={() => {
+        <div className="flex flex-wrap gap-2">
+          {(user?.role === "professional" || user?.role === "psychologist") && (
+            <Button variant="outline" onClick={() => navigate("/importacao")}><Upload className="w-4 h-4 mr-1" />Importar</Button>
+          )}
+          <Button variant="outline" onClick={() => {
             navigator.clipboard.writeText(portalUrl);
             toast({ title: "Link do portal copiado!" });
           }}>
@@ -297,12 +308,17 @@ export default function Pacientes() {
         </div>
       </div>
 
-      <div className="flex items-center gap-3">
-        <div className="relative flex-1 max-w-md">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+        <div className="relative w-full max-w-md">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
           <Input placeholder="Buscar por nome, CPF ou e-mail..." className="pl-10" value={search} onChange={e => setSearch(e.target.value)} />
         </div>
-        <Button variant="outline" size="icon"><Filter className="w-4 h-4" /></Button>
+        <Tabs value={view} onValueChange={(v) => setView(v as typeof view)}>
+          <TabsList>
+            <TabsTrigger value="active">Ativos</TabsTrigger>
+            <TabsTrigger value="inactive">Arquivados{archivedCount > 0 && ` (${archivedCount})`}</TabsTrigger>
+          </TabsList>
+        </Tabs>
       </div>
 
       {isLoading ? (
@@ -320,11 +336,14 @@ export default function Pacientes() {
         </div>
       ) : patientList.length === 0 ? (
         <div className="text-center py-12 text-muted-foreground">
-          <p className="text-lg font-medium">Nenhum paciente encontrado</p>
-          <p className="text-sm mt-1">Cadastre seu primeiro paciente clicando no botão acima.</p>
+          <p className="text-lg font-medium">{view === "inactive" ? "Nenhum paciente arquivado" : "Nenhum paciente encontrado"}</p>
+          {search && view === "active" && archivedCount > 0 && (
+            <Button variant="link" onClick={() => setView("inactive")}>Ver {archivedCount} no arquivo</Button>
+          )}
+          {!search && view === "active" && <p className="text-sm mt-1">Para cadastrar o primeiro, clique em Novo Paciente.</p>}
         </div>
       ) : (
-        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="bg-card rounded-xl border border-border shadow-card overflow-hidden">
+        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="bg-card rounded-xl border border-border shadow-card overflow-x-auto">
           <table className="w-full">
             <thead>
               <tr className="border-b border-border bg-muted/50">
@@ -373,13 +392,13 @@ export default function Pacientes() {
                   </td>
                   <td className="px-5 py-3.5">
                     <span className={`text-xs px-2.5 py-1 rounded-full font-medium ${p.status === "active" ? "bg-success/10 text-success" : "bg-muted text-muted-foreground"}`}>
-                      {p.status === "active" ? "Ativo" : "Inativo"}
+                      {p.status === "active" ? "Ativo" : "Arquivado"}
                     </span>
                   </td>
                   <td className="px-5 py-3.5" onClick={e => e.stopPropagation()}>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
-                        <button className="p-1 rounded hover:bg-muted transition-colors">
+                        <button aria-label={`Opções de ${p.name}`} className="p-1 rounded hover:bg-muted transition-colors">
                           <MoreHorizontal className="w-4 h-4 text-muted-foreground" />
                         </button>
                       </DropdownMenuTrigger>
@@ -399,9 +418,20 @@ export default function Pacientes() {
                           </DropdownMenuItem>
                         )}
                         <DropdownMenuSeparator />
-                        <DropdownMenuItem className="text-destructive" onClick={() => setDeleteId(p.id)}>
-                          <Trash2 className="w-4 h-4 mr-2" />Excluir
-                        </DropdownMenuItem>
+                        {isArchived(p) ? (
+                          <>
+                            <DropdownMenuItem onClick={() => archivePatient.mutate({ id: p.id, archived: false })}>
+                              <ArchiveRestore className="w-4 h-4 mr-2" />Reativar
+                            </DropdownMenuItem>
+                            <DropdownMenuItem className="text-destructive" onClick={() => setDeleteId(p.id)}>
+                              <Trash2 className="w-4 h-4 mr-2" />Excluir cadastro
+                            </DropdownMenuItem>
+                          </>
+                        ) : (
+                          <DropdownMenuItem onClick={() => setArchiving(p)}>
+                            <Archive className="w-4 h-4 mr-2" />Arquivar
+                          </DropdownMenuItem>
+                        )}
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </td>
@@ -504,7 +534,7 @@ export default function Pacientes() {
                     <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="active">Ativo</SelectItem>
-                      <SelectItem value="inactive">Inativo</SelectItem>
+                      <SelectItem value="inactive">Arquivado</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -710,11 +740,26 @@ export default function Pacientes() {
         </DialogContent>
       </Dialog>
 
+      <AlertDialog open={!!archiving} onOpenChange={(open) => { if (!open) setArchiving(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Arquivar {archiving?.name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Sai da lista de ativos e da escolha de paciente, e a mensalidade para de ser criada. Prontuário, cobranças e consultas continuam guardados, e você pode reativar.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction onClick={() => archiving && archivePatient.mutate({ id: archiving.id, archived: true })}>Arquivar</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       <AlertDialog open={!!deleteId} onOpenChange={() => setDeleteId(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Confirmar exclusão</AlertDialogTitle>
-            <AlertDialogDescription>Tem certeza que deseja excluir este paciente? Esta ação não pode ser desfeita.</AlertDialogDescription>
+            <AlertDialogTitle>Excluir cadastro?</AlertDialogTitle>
+            <AlertDialogDescription>Só dá para excluir um cadastro feito por engano, sem consulta, prontuário, cobrança ou outro histórico. Não pode ser desfeito.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancelar</AlertDialogCancel>

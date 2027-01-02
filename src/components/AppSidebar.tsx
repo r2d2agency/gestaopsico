@@ -1,236 +1,61 @@
-import { useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
-import {
-  LayoutDashboard, Users, Calendar, DollarSign, FileText, Heart, Video,
-  BarChart3, CircleUserRound, UserCog, LogOut, Sparkles, BellRing, Bot, ClipboardList, Shield,
-  HelpCircle, MessageSquare, Building2, X, ChevronDown, FileUp,
-  MessagesSquare, Upload, Library, ScrollText,
-} from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
+import { Building2, X } from "lucide-react";
+import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
+import { menuFor } from "@/lib/navigation";
 import { orgSettingsApi } from "@/lib/portalApi";
-
-type NavItem = { icon: typeof LayoutDashboard; label: string; path: string; roles?: string[] };
+import { cn } from "@/lib/utils";
 
 const APP_NAME = "Psico Gleego";
 const APP_VERSION = import.meta.env.VITE_APP_VERSION || "1.0.0";
 
-const mainNav: NavItem[] = [
-  { icon: LayoutDashboard, label: "Dashboard", path: "/dashboard" },
-  { icon: Users, label: "Pacientes", path: "/pacientes", roles: ["admin", "professional", "psychologist", "secretary", "secretary_financial", "superadmin"] },
-  
-  { icon: Heart, label: "Casais", path: "/casais", roles: ["admin", "professional", "psychologist", "superadmin"] },
-  { icon: Calendar, label: "Agenda", path: "/agenda", roles: ["admin", "professional", "psychologist", "secretary", "secretary_financial", "superadmin"] },
-  { icon: Library, label: "Recursos Terapêuticos", path: "/recursos", roles: ["admin", "professional", "psychologist", "superadmin"] },
-  { icon: FileText, label: "Prontuários", path: "/prontuarios", roles: ["admin", "professional", "psychologist", "superadmin"] },
-  { icon: Video, label: "Teleatendimento", path: "/teleatendimento", roles: ["admin", "professional", "psychologist", "superadmin"] },
-  { icon: DollarSign, label: "Financeiro", path: "/financeiro", roles: ["admin", "professional", "psychologist", "secretary", "financial", "secretary_financial", "superadmin"] },
-  { icon: Building2, label: "Clínica", path: "/clinica", roles: ["admin", "superadmin"] },
-  { icon: UserCog, label: "Equipe", path: "/equipe", roles: ["admin", "superadmin"] },
-  { icon: ScrollText, label: "Auditoria", path: "/auditoria", roles: ["admin", "superadmin"] },
-  { icon: ClipboardList, label: "Testes", path: "/testes", roles: ["admin", "professional", "psychologist", "superadmin"] },
-  { icon: Sparkles, label: "Assistente IA", path: "/assistente-ia", roles: ["admin", "professional", "psychologist", "superadmin"] },
-  { icon: Bot, label: "Whats Gleego", path: "/whats-gleego", roles: ["admin", "superadmin"] },
-  { icon: BarChart3, label: "Relatórios", path: "/relatorios", roles: ["admin", "professional", "psychologist", "financial", "secretary_financial", "superadmin"] },
-  { icon: HelpCircle, label: "Ajuda", path: "/ajuda" },
-  { icon: Upload, label: "Importação de Dados", path: "/importacao", roles: ["admin", "professional", "psychologist", "superadmin"] },
-];
-
-const commNav: NavItem[] = [
-  { icon: BellRing, label: "Mensagens de WhatsApp", path: "/mensagens-whats", roles: ["admin", "professional", "psychologist", "secretary", "secretary_financial", "superadmin"] },
-  { icon: MessageSquare, label: "Mensagens no App", path: "/mensagens", roles: ["admin", "professional", "psychologist", "secretary", "secretary_financial", "superadmin"] },
-  { icon: FileUp, label: "Envio de Documentos", path: "/documentos", roles: ["admin", "professional", "psychologist", "superadmin"] },
-];
-
-interface AppSidebarProps {
-  open?: boolean;
-  onClose?: () => void;
-}
-
-export default function AppSidebar({ open, onClose }: AppSidebarProps) {
-  const location = useLocation();
-  const navigate = useNavigate();
-  const { logout, user } = useAuth();
-  const [commOpen, setCommOpen] = useState(false);
-  const { data: orgSettings } = useQuery({
-    queryKey: ["org-settings"],
-    queryFn: () => orgSettingsApi.get(),
-    enabled: !!user && user.role !== "patient",
-  });
-
-  const isPatient = user?.role === "patient";
-  const role = user?.role || "professional";
-  const userRoles = role === "secretary_financial" ? ["secretary_financial", "secretary", "financial"] : [role];
-
-  const filterByRole = (items: NavItem[]) =>
-    isPatient ? [] : items.filter((item) => !item.roles || userRoles.some((r) => item.roles!.includes(r)));
-
-  const navItems = filterByRole(mainNav);
-  const commItems = filterByRole(commNav);
-
-  const isCommActive = commNav.some((item) => location.pathname === item.path);
-
-  const handleLogout = () => {
-    logout();
-    navigate("/login");
-  };
-
-  const handleNav = () => {
-    onClose?.();
-  };
-
-  const roleLabel: Record<string, string> = {
-    admin: "Dono(a) da clínica",
-    professional: "Psicólogo(a)",
-    psychologist: "Psicólogo(a)",
-    secretary: "Secretária",
-    financial: "Financeiro",
-    secretary_financial: "Secretária + Financeiro",
-    superadmin: "Superadmin",
-    patient: "Portal do Paciente",
-  };
-
+export default function AppSidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { pathname } = useLocation();
+  const { user } = useAuth();
+  const { data: orgSettings } = useQuery({ queryKey: ["org-settings"], queryFn: () => orgSettingsApi.get(), enabled: !!user });
   const clinicName = orgSettings?.businessName || APP_NAME;
-  const clinicLogo = orgSettings?.logo || "";
-
-  const sidebarContent = (
-    <>
-      <div className="flex items-center justify-between px-4 md:px-6 py-4 md:py-6 border-b border-sidebar-border">
-        <div className="flex items-center gap-3 min-w-0">
-          {clinicLogo ? (
-            <img src={clinicLogo} alt={clinicName} className="w-9 h-9 md:w-10 md:h-10 rounded-xl object-contain bg-sidebar-accent p-1 border border-sidebar-border shrink-0" />
-          ) : (
-            <div className="w-9 h-9 md:w-10 md:h-10 rounded-xl bg-sidebar-accent flex items-center justify-center border border-sidebar-border shrink-0">
-              <Building2 className="w-4 h-4 md:w-5 md:h-5 text-sidebar-primary" />
-            </div>
-          )}
-          <div className="min-w-0">
-            <h1 className="font-display font-bold text-sm text-sidebar-primary truncate">{clinicName}</h1>
-            <p className="text-xs text-sidebar-foreground/60 truncate">{roleLabel[role] || "Gestão Clínica"}{user?.is_supervisor ? " · Supervisor(a)" : ""}</p>
-          </div>
-        </div>
-        {/* Close button on mobile */}
-        <button onClick={onClose} className="md:hidden p-1 rounded-lg hover:bg-sidebar-accent text-sidebar-foreground/70">
-          <X className="w-5 h-5" />
-        </button>
-      </div>
-
-      <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-        {navItems.map((item) => {
-          const isActive = location.pathname === item.path;
-          return (
-            <Link
-              key={item.path}
-              to={item.path}
-              onClick={handleNav}
-              className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-200 ${
-                isActive
-                  ? "bg-sidebar-accent text-sidebar-primary"
-                  : "text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground"
-              }`}
-            >
-              <item.icon className="w-5 h-5 shrink-0" />
-              {item.label}
-            </Link>
-          );
-        })}
-
-        {/* Comunicação - collapsible group */}
-        {commItems.length > 0 && (
-          <div className="mt-2">
-            <button
-              onClick={() => setCommOpen(!commOpen)}
-              className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-200 ${
-                isCommActive
-                  ? "bg-sidebar-accent text-sidebar-primary"
-                  : "text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground"
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <MessagesSquare className="w-5 h-5 shrink-0" />
-                Comunicação
-              </div>
-              <ChevronDown className={`w-4 h-4 shrink-0 transition-transform duration-200 ${commOpen || isCommActive ? "rotate-180" : ""}`} />
-            </button>
-            {(commOpen || isCommActive) && (
-              <div className="ml-4 mt-1 space-y-0.5 border-l border-sidebar-border pl-3">
-                {commItems.map((item) => {
-                  const isActive = location.pathname === item.path;
-                  return (
-                    <Link
-                      key={item.path}
-                      to={item.path}
-                      onClick={handleNav}
-                      className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-all duration-200 ${
-                        isActive
-                          ? "bg-sidebar-accent text-sidebar-primary font-medium"
-                          : "text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-foreground"
-                      }`}
-                    >
-                      <item.icon className="w-4 h-4 shrink-0" />
-                      {item.label}
-                    </Link>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-      </nav>
-
-      <div className="px-3 py-4 border-t border-sidebar-border space-y-1">
-        {!isPatient && role === "superadmin" && (
-          <Link
-            to="/admin"
-            onClick={handleNav}
-            className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground transition-all duration-200"
-          >
-            <Shield className="w-5 h-5 shrink-0" />
-            Superadmin
-          </Link>
-        )}
-        {!isPatient && (
-          <Link
-            to="/perfil"
-            onClick={handleNav}
-            className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground transition-all duration-200"
-          >
-            <CircleUserRound className="w-5 h-5 shrink-0" />
-            Meu perfil
-          </Link>
-        )}
-        <button
-          onClick={() => { handleNav(); handleLogout(); }}
-          className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground transition-all duration-200 w-full"
-        >
-          <LogOut className="w-5 h-5 shrink-0" />
-          Sair
-        </button>
-      </div>
-
-      <div className="px-6 py-4 border-t border-sidebar-border">
-        <p className="text-xs font-medium text-sidebar-primary">{APP_NAME}</p>
-        <p className="text-[11px] text-sidebar-foreground/60">v{APP_VERSION}</p>
-      </div>
-    </>
-  );
 
   return (
     <>
-      {/* Desktop sidebar */}
-      <aside className="hidden md:flex fixed left-0 top-0 z-40 h-screen w-64 bg-sidebar text-sidebar-foreground flex-col">
-        {sidebarContent}
-      </aside>
+      {open && <div className="fixed inset-0 z-40 bg-black/60 md:hidden" onClick={onClose} />}
+      <aside className={cn("fixed left-0 top-0 z-50 h-dvh w-64 flex-col bg-sidebar text-sidebar-foreground md:flex", open ? "flex" : "hidden")}>
+        <div className="flex h-16 shrink-0 items-center gap-3 border-b border-sidebar-border px-4">
+          {orgSettings?.logo ? (
+            <img src={orgSettings.logo} alt="" className="h-9 w-9 shrink-0 rounded-lg object-contain" />
+          ) : (
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-sidebar-accent"><Building2 className="h-4 w-4 text-sidebar-primary" /></span>
+          )}
+          <p className="min-w-0 flex-1 truncate font-display text-sm font-bold text-sidebar-primary">{clinicName}</p>
+          <button type="button" onClick={onClose} aria-label="Fechar menu" className="rounded-lg p-2 hover:bg-sidebar-accent md:hidden"><X className="h-5 w-5" /></button>
+        </div>
 
-      {/* Mobile overlay + sidebar */}
-      {open && (
-        <>
-          <div className="fixed inset-0 z-50 bg-black/60 md:hidden" onClick={onClose} />
-          <aside className="fixed left-0 top-0 z-50 h-screen w-72 bg-sidebar text-sidebar-foreground flex flex-col md:hidden animate-in slide-in-from-left duration-200">
-            {sidebarContent}
-          </aside>
-        </>
-      )}
+        <nav aria-label="Menu principal" className="flex-1 space-y-4 overflow-y-auto px-3 py-4 [scrollbar-width:thin]">
+          {menuFor(user?.role).map((group) => (
+            <div key={group.label}>
+              <p className="px-3 pb-1 text-xs text-sidebar-foreground/60">{group.label}</p>
+              {group.items.map((item) => {
+                const active = item.pages.some((page) => page.path === pathname);
+                return (
+                  <Link
+                    key={item.label}
+                    to={item.pages[0].path}
+                    onClick={onClose}
+                    aria-current={active ? "page" : undefined}
+                    className={cn(
+                      "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                      active ? "bg-sidebar-accent text-sidebar-primary" : "text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground",
+                    )}
+                  >
+                    <item.icon className="h-5 w-5 shrink-0" />{item.label}
+                  </Link>
+                );
+              })}
+            </div>
+          ))}
+        </nav>
+
+        <p className="shrink-0 border-t border-sidebar-border px-6 py-3 text-xs text-sidebar-foreground/60">{APP_NAME} v{APP_VERSION}</p>
+      </aside>
     </>
   );
 }

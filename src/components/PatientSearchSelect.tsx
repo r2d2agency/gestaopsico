@@ -25,9 +25,10 @@ export default function PatientSearchSelect({
   const wrapperRef = useRef<HTMLDivElement>(null);
 
   const filtered = useMemo(() => {
-    if (!search.trim()) return patientList;
+    const active = patientList.filter((p) => p.status !== "inactive"); // arquivado não entra em nada novo
+    if (!search.trim()) return active;
     const q = search.toLowerCase();
-    return patientList.filter(
+    return active.filter(
       (p) =>
         p.name.toLowerCase().includes(q) ||
         (p.cpf && p.cpf.includes(q)) ||
@@ -102,11 +103,6 @@ export default function PatientSearchSelect({
                     {p.phone || p.email || p.cpf || ""}
                   </p>
                 </div>
-                <span className={`text-xs px-2 py-0.5 rounded-full ${
-                  p.status === "active" ? "bg-green-500/10 text-green-600" : "bg-muted text-muted-foreground"
-                }`}>
-                  {p.status === "active" ? "Ativo" : "Inativo"}
-                </span>
               </button>
             ))
           )}
