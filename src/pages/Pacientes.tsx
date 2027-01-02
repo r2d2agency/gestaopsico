@@ -99,13 +99,14 @@ export default function Pacientes() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const isSecretary = user?.role === "secretary" || user?.role === "secretary_financial";
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const fromUrl = params.get("busca") || "";
   const [search, setSearch] = useState(fromUrl);
   useEffect(() => { if (fromUrl) setSearch(fromUrl); }, [fromUrl]); // busca do topo com a tela já aberta
   const [view, setView] = useState<"active" | "inactive">("active");
   const [archiving, setArchiving] = useState<Patient | null>(null);
-  const [dialogOpen, setDialogOpen] = useState(false);
+  const [dialogOpen, setDialogOpen] = useState(() => params.has("novo")); // "Novo paciente" do Início
+  useEffect(() => { if (params.has("novo")) setParams({}, { replace: true }); }, [params, setParams]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [accessPatient, setAccessPatient] = useState<Patient | null>(null);

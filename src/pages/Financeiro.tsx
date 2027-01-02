@@ -46,7 +46,7 @@ function downloadSheet(data: FinanceMonth) {
 
 export default function Financeiro() {
   const [params, setParams] = useSearchParams();
-  const [month, setMonth] = useState(() => todayKey().slice(0, 7));
+  const [month, setMonth] = useState(() => (/^\d{4}-\d{2}$/.test(params.get("mes") || "") ? params.get("mes")! : todayKey().slice(0, 7)));
   const current = todayKey().slice(0, 7);
 
   const { data, isLoading, error, refetch } = useQuery({

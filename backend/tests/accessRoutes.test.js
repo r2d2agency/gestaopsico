@@ -407,3 +407,14 @@ test('avisos: cada um marca só os próprios como lidos', async () => {
   assert.equal(db.notification[1].readAt, null);
   assert.equal((await call('psi', 'PATCH', '/avisos/n2/read')).status, 404);
 });
+
+test('iniciar a mesma consulta duas vezes volta para a sessão que espera', async () => {
+  db.telehealthSession = []; db.telehealthAuditLog = [];
+  db.appointment = [{ id: 'ap', professionalId: 'psi', organizationId: 'A', patientId: 'p1' }];
+  const open = async () => (await call('psi', 'POST', '/tele', { patientId: 'p1', appointmentId: 'ap' })).body.id;
+  const first = await open();
+  db.telehealthSession[0].status = 'waiting'; // valor que o banco preenche sozinho
+  assert.equal(await open(), first);
+  db.telehealthSession[0].status = 'completed';
+  assert.notEqual(await open(), first);
+});

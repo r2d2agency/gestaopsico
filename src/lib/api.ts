@@ -138,6 +138,7 @@ export const consultasApi = {
     apiRequest<Consulta>(`/consultas/${id}/paciente`, { method: "PUT", body }),
   cancel: (id: string) => apiRequest(`/consultas/${id}/cancel`, { method: "POST" }),
   attend: (id: string) => apiRequest<{ message: string; receivableCreated: boolean }>(`/consultas/${id}/attend`, { method: "POST" }),
+  confirm: (id: string) => apiRequest<{ message: string }>(`/consultas/${id}/confirm`, { method: "POST" }),
   miss: (id: string, charge: boolean = true) =>
     apiRequest<{ message: string; receivableCreated: boolean }>(`/consultas/${id}/miss`, { method: "POST", body: { charge } }),
   resetStatus: (id: string) => apiRequest<{ message: string }>(`/consultas/${id}/reset-status`, { method: "POST" }),
@@ -199,10 +200,6 @@ export const eventsApi = {
 };
 
 // Dashboard
-export const dashboardApi = {
-  summary: () => apiRequest<DashboardSummary>("/dashboard/summary"),
-};
-
 // Types
 export interface Patient {
   id: string;
@@ -307,11 +304,3 @@ export interface Pagamento {
   status: "pending" | "paid" | "overdue" | "cancelled";
 }
 
-export interface DashboardSummary {
-  today_appointments: number;
-  total_patients: number;
-  monthly_revenue: number;
-  pending_payments: number;
-  today_schedule: Consulta[];
-  recent_patients: Patient[];
-}

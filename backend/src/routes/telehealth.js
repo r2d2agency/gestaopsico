@@ -354,6 +354,12 @@ router.post('/', async (req, res) => {
     const { patientId, coupleId, appointmentId, meetingLink } = req.body;
     const invalid = await invalidRef(req.access, { patientId, coupleId, appointmentId });
     if (invalid) return res.status(404).json({ error: invalid });
+    const include = { patient: { select: { id: true, name: true } }, couple: { select: { id: true, name: true } } };
+    // Clicar em Iniciar de novo volta para a sessão que ainda não começou.
+    const waiting = appointmentId && await prisma.telehealthSession.findFirst({
+      where: { appointmentId, professionalId: req.userId, status: 'waiting' }, include,
+    });
+    if (waiting) return res.json(waiting);
     const session = await prisma.telehealthSession.create({
       data: {
         professionalId: req.userId,
@@ -363,7 +369,7 @@ router.post('/', async (req, res) => {
         meetingLink: meetingLink || null,
         consentAccepted: true
       },
-      include: { patient: { select: { id: true, name: true } }, couple: { select: { id: true, name: true } } }
+      include
     });
     await auditLog(session.id, 'session_created', { patientId, coupleId });
     res.json(session);

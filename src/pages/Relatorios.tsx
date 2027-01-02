@@ -19,7 +19,6 @@ import { Progress } from "@/components/ui/progress";
 import { usePatients } from "@/hooks/usePatients";
 import { useAppointments } from "@/hooks/useAppointments";
 import { useFinancialList } from "@/hooks/useFinancial";
-import { useDashboardSummary } from "@/hooks/useDashboard";
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
   PieChart as RechartsPie, Pie, Cell, LineChart, Line, Legend, Area, AreaChart,
@@ -84,9 +83,8 @@ export default function Relatorios() {
     startDate: activeRange.start, 
     endDate: activeRange.end 
   });
-  const { data: dashSummary, isLoading: loadingDash } = useDashboardSummary();
 
-  const isLoading = loadingPatients || loadingAppts || loadingPayments || loadingDash;
+  const isLoading = loadingPatients || loadingAppts || loadingPayments;
 
   const fmt = (v: number) =>
     v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });

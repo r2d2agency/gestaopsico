@@ -135,11 +135,12 @@ export default function Teleatendimento() {
   useEffect(() => {
     const patientId = searchParams.get("patientId");
     const appointmentId = searchParams.get("appointmentId");
-    if (patientId && !autoCreating) {
+    const coupleId = searchParams.get("coupleId");
+    if ((patientId || coupleId) && !autoCreating) {
       setAutoCreating(true);
-      setNewSessionData({ patientId, coupleId: "", meetingLink: "", sessionType: "individual" });
+      setNewSessionData({ patientId: patientId || "", coupleId: coupleId || "", meetingLink: "", sessionType: coupleId ? "couple" : "individual" });
       setSearchParams({}, { replace: true });
-      telehealthApi.create({ patientId, appointmentId: appointmentId || undefined }).then((session) => {
+      telehealthApi.create({ patientId: patientId || undefined, coupleId: coupleId || undefined, appointmentId: appointmentId || undefined }).then((session) => {
         setActiveSession(session);
         queryClient.invalidateQueries({ queryKey: ["telehealth-sessions"] });
         toast.success("Sessão criada! Inicie a captura de áudio quando estiver pronto.");
@@ -902,7 +903,7 @@ export default function Teleatendimento() {
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div>
                   <p className="text-sm text-muted-foreground">Paciente</p>
-                  <p className="text-lg md:text-xl font-semibold text-foreground">{activeSession.patient?.name || "—"}</p>
+                  <p className="text-lg md:text-xl font-semibold text-foreground">{activeSession.patient?.name || activeSession.couple?.name || "—"}</p>
                 </div>
                 <div className="sm:text-right">
                   <p className="text-sm text-muted-foreground">Data/Hora</p>

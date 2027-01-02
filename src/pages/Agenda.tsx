@@ -145,7 +145,7 @@ type PipelineFilter = "today" | "week" | "month" | "custom";
 
 export default function Agenda() {
   const routerNavigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const patientIdParam = searchParams.get("patientId");
   
   const { user } = useAuth();
@@ -374,6 +374,24 @@ export default function Agenda() {
     },
     onError: (err: Error) => toast({ title: "Erro", description: err.message, variant: "destructive" }),
   });
+
+  // Vindo do Início: abre a consulta pedida, no dia dela, ou uma consulta nova.
+  const openId = searchParams.get("consulta");
+  const openNew = searchParams.has("nova");
+  useEffect(() => {
+    if (!openId && !openNew) return;
+    setSearchParams({}, { replace: true });
+    if (openNew) {
+      openScheduleDialog(new Date());
+      return;
+    }
+    consultasApi.get(openId!).then((apt) => {
+      const [y, m, d] = apt.date.slice(0, 10).split("-").map(Number);
+      setSelectedDate(new Date(y, m - 1, d));
+      setViewMode("day");
+      setViewApt(apt);
+    }).catch((err: Error) => toast({ title: "Não foi possível abrir a consulta", description: err.message, variant: "destructive" }));
+  }, [openId, openNew]);
 
   const openViewDialog = (apt: any) => {
     setViewApt(apt);
@@ -1108,7 +1126,8 @@ export default function Agenda() {
                     onClick={() => {
                       const patientId = viewApt.patientId || viewApt.patient_id || "";
                       const appointmentId = viewApt.id || "";
-                      routerNavigate(`/teleatendimento?patientId=${patientId}&appointmentId=${appointmentId}`);
+                      const coupleId = viewApt.coupleId || viewApt.couple_id;
+                      routerNavigate(`/teleatendimento?${coupleId ? `coupleId=${coupleId}` : `patientId=${patientId}`}&appointmentId=${appointmentId}`);
                       setViewApt(null);
                     }}
                   >

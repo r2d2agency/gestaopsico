@@ -563,6 +563,19 @@ router.post('/:id/reset-status', async (req, res) => {
   }
 });
 
+// POST /api/consultas/:id/confirm - o paciente confirmou que vem
+router.post('/:id/confirm', async (req, res) => {
+  try {
+    const apt = await assertAppointmentOwnership(req.access, req.params.id, 'agenda:manage');
+    if (!apt) return res.status(404).json({ error: 'Consulta não encontrada' });
+    if (!['scheduled', 'pending', 'confirmed'].includes(apt.status)) return res.status(409).json({ error: 'Esta consulta não está mais aguardando confirmação' });
+    await prisma.appointment.update({ where: { id: apt.id }, data: { status: 'confirmed' } });
+    res.json({ message: 'Consulta confirmada' });
+  } catch (err) {
+    res.status(500).json({ error: 'Erro ao confirmar consulta', details: err.message });
+  }
+});
+
 // POST /api/consultas/:id/approve - approve a pending_approval appointment
 router.post('/:id/approve', async (req, res) => {
   try {

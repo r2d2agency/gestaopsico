@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 
-const db = { user: [], organization: [], clinicMember: [], patient: [], couple: [], appointment: [], account: [], payment: [], record: [], auditEvent: [], notification: [], payoutRun: [], payoutItem: [], compensationAgreement: [], outboundMessage: [] };
+const db = { user: [], organization: [], clinicMember: [], patient: [], couple: [], appointment: [], account: [], payment: [], record: [], auditEvent: [], notification: [], payoutRun: [], payoutItem: [], compensationAgreement: [], outboundMessage: [], patientPortalMessage: [] };
 let seq = 0;
 const LINKS = {
   appointment: { patient: ['patient', 'patientId'], couple: ['couple', 'coupleId'], account: ['account', 'accountId'], professional: ['user', 'professionalId'] },
@@ -262,8 +262,8 @@ test('Financeiro, Dashboard e Relatórios mostram os mesmos valores', async () =
   account('outra-clinica', { value: 7000, dueDate: inMonth, organizationId: 'org-2', professionalId: 'fora' });
   const { totals, expenses } = (await call('dono', 'GET', `/accounts/month?month=${month}`)).body;
   assert.deepEqual([totals.received, totals.pending + totals.overdue, totals.expenses, expenses.length], [300, 200, 50, 1]);
-  const dash = (await call('dono', 'GET', '/dashboard/summary')).body;
-  assert.deepEqual([dash.monthly_revenue, dash.pending_payments], [300, 200]);
+  const dash = (await call('dono', 'GET', '/dashboard')).body.finance;
+  assert.deepEqual([dash.received, dash.pending + dash.overdue, dash.expenses], [300, 200, 50]);
   const list = (await call('dono', 'GET', '/financeiro')).body;
   assert.equal(list.reduce((s, a) => s + a.value, 0), 500);
 });
@@ -295,7 +295,7 @@ test('psicólogo vê só o próprio dinheiro e outra clínica não vê nem alter
   account('da-ana');
   account('da-bia', { professionalId: 'bia' });
   assert.deepEqual((await call('ana', 'GET', '/financeiro')).body.map((a) => a.id), ['da-ana']);
-  assert.equal((await call('ana', 'GET', '/dashboard/summary')).body.pending_payments, 100);
+  assert.equal((await call('ana', 'GET', '/dashboard')).body.finance.pending, 100);
   assert.equal((await call('fora', 'GET', '/financeiro')).body.length, 0);
   assert.equal((await call('fora', 'PUT', '/accounts/da-ana', { status: 'paid' })).status, 404);
   assert.equal((await call('fora', 'POST', '/accounts/bulk-pay', { ids: ['da-ana'] })).status, 404);
@@ -385,4 +385,53 @@ test('valor por sessão respeita o modo de cobrança do paciente', () => {
   assert.equal(billing.sessionBillingValue({ value: 200 }, { billingMode: 'monthly', sessionValue: 100 }), 0);
   assert.equal(billing.sessionBillingValue({ value: 200 }, { billingMode: 'per_session', sessionValue: 100 }), 100);
   assert.equal(billing.sessionBillingValue({ value: 200 }, { billingMode: 'per_session' }), 200);
+});
+
+test('Início: secretária vê o dia da clínica e psicólogo só o próprio', async () => {
+  db.user.push({ id: 'fin', role: 'financial', status: 'active', organizationId: 'org-1', name: 'fin' });
+  db.clinicMember.push({ id: 'm-fin', userId: 'fin', organizationId: 'org-1', role: 'financial', status: 'active', permissions: [] });
+  session('hoje-ana', { date: shift(0), time: '10:00' });
+  session('hoje-bia', { date: shift(0), time: '09:00', professionalId: 'bia' });
+  session('hoje-fora', { date: shift(0), organizationId: 'org-2', professionalId: 'fora' });
+  session('cancelada', { date: shift(0), status: 'cancelled' });
+  session('bloqueio', { date: shift(0), type: 'blocked', status: 'blocked', patientId: null });
+  session('ontem', { date: shift(-1) });
+  session('antiga', { date: shift(-60) });
+  session('depois', { date: shift(2) });
+  session('depois-ok', { date: shift(2), status: 'confirmed' });
+  session('mais-tarde', { date: shift(3) });
+  session('pedido', { date: shift(20), status: 'pending_approval' });
+  session('conferir', { date: shift(-2), patientReview: 'new' });
+  account('vencida', { value: 90, dueDate: shift(-1) });
+  db.patientPortalMessage.push({ id: 'd1', patientId: 'paulo', professionalId: 'ana', sender: 'patient', readAt: null });
+  const home = async (user) => (await call(user, 'GET', '/dashboard')).body;
+  const ids = (h, kind) => h.tasks.find((t) => t.kind === kind)?.items.map((i) => i.id);
+
+  const sec = await home('sec');
+  assert.deepEqual(sec.schedule.map((a) => [a.id, a.professional, a.canStart]), [['hoje-bia', 'bia', false], ['hoje-ana', 'ana', false]]);
+  assert.deepEqual(['approval', 'review', 'attendance', 'confirm'].map((k) => ids(sec, k)), [['pedido'], ['conferir'], ['ontem'], ['depois']]);
+  assert.equal(sec.tasks.some((t) => ['diary', 'payout'].includes(t.kind)), false);
+  assert.deepEqual(sec.tasks.find((t) => t.kind === 'overdue'), { kind: 'overdue', count: 1, amount: 90 });
+
+  const ana = await home('ana');
+  assert.deepEqual(ana.schedule.map((a) => [a.id, a.professional, a.canStart]), [['hoje-ana', null, true]]);
+  assert.equal(ana.tasks.find((t) => t.kind === 'diary').count, 1);
+  assert.deepEqual((await home('bia')).tasks, []);
+
+  const fin = await home('fin');
+  assert.equal(fin.schedule, null);
+  assert.deepEqual(fin.due.map((a) => [a.id, a.status, a.patient]), [['vencida', 'overdue', 'Paulo']]);
+  assert.equal(JSON.stringify(fin).includes('hoje-ana'), false);
+  assert.equal((await home('fora')).schedule.length, 1);
+});
+
+test('confirmar pelo Início: só quem cuida da agenda, e só consulta em aberto', async () => {
+  const apt = session('s1', { date: shift(1) });
+  assert.equal((await call('bia', 'POST', '/consultas/s1/confirm')).status, 404);
+  assert.equal((await call('fora', 'POST', '/consultas/s1/confirm')).status, 404);
+  assert.equal((await call('sec', 'POST', '/consultas/s1/confirm')).status, 200);
+  assert.equal(apt.status, 'confirmed');
+  apt.status = 'cancelled';
+  assert.equal((await call('sec', 'POST', '/consultas/s1/confirm')).status, 409);
+  assert.equal(apt.status, 'cancelled');
 });
