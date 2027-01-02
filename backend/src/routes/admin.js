@@ -7,6 +7,7 @@ const { superadminGuard } = require('../middleware/adminGuard');
 const { logAudit } = require('../services/auditService');
 const { MEMBER_ROLES, setMembership } = require('../services/membershipService');
 const { CLINICIAN_ROLES } = require('../permissions');
+const { paidInMonth } = require('../services/billingService');
 
 const router = express.Router();
 const prisma = require('../db');
@@ -14,6 +15,41 @@ const prisma = require('../db');
 // Todas as rotas precisam de auth + superadmin
 router.use(authMiddleware);
 router.use(superadminGuard);
+
+/** Equipe e pacientes são listas separadas: login de paciente nunca conta como equipe. */
+const STAFF = { notIn: ['patient', 'superadmin'] };
+
+/**
+ * Antes, suspender a clínica desativava cada pessoa dela. Aqui voltam só essas:
+ * ficam de fora quem está desativado no vínculo da equipe e os pacientes que
+ * alguém bloqueou de propósito (o bloqueio fica na auditoria).
+ */
+async function restoreUsersFromOldSuspension(organizationId) {
+  const [staff, patients] = await Promise.all([
+    prisma.user.findMany({
+      where: {
+        organizationId, status: 'inactive', role: STAFF,
+        clinicMemberships: { some: { organizationId, status: 'active' } },
+      },
+      select: { id: true },
+    }),
+    prisma.user.findMany({ where: { organizationId, status: 'inactive', role: 'patient' }, select: { id: true, patientId: true } }),
+  ]);
+  const blocks = patients.length ? await prisma.auditEvent.findMany({
+    where: {
+      action: { in: ['patient.portal_access_updated', 'team.status_changed', 'admin.user_status_changed'] },
+      entityId: { in: patients.flatMap((u) => [u.id, u.patientId]).filter(Boolean) },
+    },
+    select: { entityId: true, details: true },
+    orderBy: { createdAt: 'asc' },
+  }) : [];
+  // Vale a última situação registrada de cada um.
+  const last = new Map(blocks.map((event) => [event.entityId, event.details?.status]));
+  const isBlocked = (id) => last.get(id) === 'inactive';
+  const ids = [...staff, ...patients.filter((u) => !isBlocked(u.id) && !isBlocked(u.patientId))].map((u) => u.id);
+  if (ids.length) await prisma.user.updateMany({ where: { id: { in: ids } }, data: { status: 'active' } });
+  return ids.length;
+}
 
 // ========== ORGANIZAÇÕES ==========
 
@@ -36,8 +72,8 @@ router.get('/organizations', async (req, res) => {
       prisma.organization.findMany({
         where,
         include: {
-          _count: { select: { users: { where: { role: { not: 'patient' } } } } },
-          subscriptions: { orderBy: { createdAt: 'desc' }, take: 1 }
+          _count: { select: { users: { where: { role: STAFF } } } },
+          planRef: { select: { name: true } },
         },
         orderBy: { createdAt: 'desc' },
         skip: (Number(page) - 1) * Number(limit),
@@ -55,7 +91,7 @@ router.get('/organizations', async (req, res) => {
 // POST /api/admin/organizations
 router.post('/organizations', async (req, res) => {
   try {
-    const { name, slug, type, plan, email, phone, cnpj, address, maxUsers } = req.body;
+    const { name, slug, type, plan, planId, email, phone, cnpj, address, maxUsers } = req.body;
 
     const existing = await prisma.organization.findUnique({ where: { slug } });
     if (existing) return res.status(400).json({ error: 'Slug já em uso' });
@@ -66,6 +102,8 @@ router.post('/organizations', async (req, res) => {
         slug,
         type: type || 'clinic',
         plan: plan || 'basic',
+        planId: planId || null,
+        mode: 'clinic',
         email,
         phone,
         cnpj,
@@ -86,7 +124,7 @@ router.patch('/organizations/:id', async (req, res) => {
     const { id } = req.params;
     const {
       name, slug, type, plan, planId, email, phone, cnpj, address,
-      maxUsers, status, mode, portalSlug,
+      maxUsers, portalSlug,
     } = req.body || {};
     const data = {};
     if (name !== undefined) data.name = name;
@@ -99,28 +137,7 @@ router.patch('/organizations/:id', async (req, res) => {
     if (cnpj !== undefined) data.cnpj = cnpj || null;
     if (address !== undefined) data.address = address || null;
     if (maxUsers !== undefined) data.maxUsers = Number(maxUsers);
-    if (status !== undefined) {
-      if (!['active', 'inactive', 'suspended'].includes(status)) {
-        return res.status(400).json({ error: 'Status inválido' });
-      }
-      data.status = status;
-      data.suspendedAt = status === 'suspended' ? new Date() : null;
-    }
-    if (mode !== undefined) {
-      if (!['individual', 'clinic', 'hybrid'].includes(mode)) {
-        return res.status(400).json({ error: 'Modo inválido' });
-      }
-      data.mode = mode;
-    }
-    if (portalSlug !== undefined) {
-      const settings = await prisma.organizationSetting.findUnique({ where: { organizationId: id } });
-      if (settings) {
-        await prisma.organizationSetting.update({
-          where: { organizationId: id },
-          data: { portalSlug: portalSlug || null },
-        });
-      }
-    }
+    if (portalSlug !== undefined) data.portalSlug = portalSlug || null;
 
     const org = await prisma.organization.update({ where: { id }, data });
     await logAudit(req, 'admin.organization_updated', 'Organization', org.id, Object.keys(data));
@@ -145,17 +162,14 @@ router.patch('/organizations/:id/status', async (req, res) => {
     if (status === 'suspended') data.suspendedAt = new Date();
     if (status === 'active') data.suspendedAt = null;
 
+    const before = await prisma.organization.findUnique({ where: { id }, select: { status: true } });
+    if (!before) return res.status(404).json({ error: 'Clínica não encontrada' });
+    // A suspensão da clínica já bloqueia todos (accountBlock); as contas não mudam.
     const org = await prisma.organization.update({ where: { id }, data });
+    const restored = status === 'active' && before.status !== 'active' ? await restoreUsersFromOldSuspension(id) : 0;
+    await logAudit(req, 'admin.organization_status_changed', 'Organization', id, { status, restored });
 
-    // Se suspender, desativa todos os usuários da org
-    if (status === 'suspended' || status === 'inactive') {
-      await prisma.user.updateMany({
-        where: { organizationId: id, role: { not: 'superadmin' } },
-        data: { status: 'inactive' }
-      });
-    }
-
-    res.json(org);
+    res.json({ ...org, restored });
   } catch (err) {
     res.status(500).json({ error: 'Erro ao alterar status', details: err.message });
   }
@@ -163,13 +177,14 @@ router.patch('/organizations/:id/status', async (req, res) => {
 
 // ========== USUÁRIOS ==========
 
-// GET /api/admin/users
+// GET /api/admin/users - kind=staff (equipe e superadmins) ou kind=patient (portal)
 router.get('/users', async (req, res) => {
   try {
-    const { organizationId, role, status, search, page = 1, limit = 20 } = req.query;
+    const { organizationId, role, kind, status, search, page = 1, limit = 20 } = req.query;
     const where = {};
     if (organizationId) where.organizationId = organizationId;
-    if (role) where.role = role;
+    where.role = kind === 'patient' ? 'patient' : { not: 'patient' };
+    if (kind !== 'patient' && role && role !== 'patient') where.role = role;
     if (status) where.status = status;
     if (search) {
       where.OR = [
@@ -211,6 +226,9 @@ router.post('/users', async (req, res) => {
 
     if (!name || !email || !password) {
       return res.status(400).json({ error: 'Nome, email e senha são obrigatórios' });
+    }
+    if (String(password).length < 6) {
+      return res.status(400).json({ error: 'A senha deve ter ao menos 6 caracteres' });
     }
 
     const existing = await prisma.user.findUnique({ where: { email } });
@@ -270,6 +288,8 @@ router.patch('/users/:id/status', async (req, res) => {
       return res.status(400).json({ error: 'Status inválido' });
     }
 
+    if (id === req.userId) return res.status(400).json({ error: 'Você não pode desativar a própria conta' });
+
     const user = await prisma.user.update({
       where: { id },
       data: { status },
@@ -281,6 +301,8 @@ router.patch('/users/:id/status', async (req, res) => {
         data: status === 'active' ? { status: 'active', endedAt: null } : { status: 'suspended' },
       });
     }
+
+    await logAudit(req, 'admin.user_status_changed', 'User', id, { status });
 
     res.json(user);
   } catch (err) {
@@ -297,6 +319,8 @@ router.patch('/users/:id/role', async (req, res) => {
     if (!['professional', 'admin', 'superadmin', 'secretary', 'financial', 'secretary_financial'].includes(role)) {
       return res.status(400).json({ error: 'Perfil inválido' });
     }
+
+    if (id === req.userId) return res.status(400).json({ error: 'Você não pode mudar o próprio papel' });
 
     const target = await prisma.user.findUnique({ where: { id } });
     if (!target) return res.status(404).json({ error: 'Usuário não encontrado' });
@@ -320,6 +344,8 @@ router.patch('/users/:id/role', async (req, res) => {
         },
       });
     }
+
+    await logAudit(req, 'admin.user_role_changed', 'User', id, { from: target.role, to: role });
 
     res.json(user);
   } catch (err) {
@@ -385,17 +411,19 @@ router.get('/metrics', async (req, res) => {
       suspendedOrgs,
       totalUsers,
       activeUsers,
+      portalUsers,
       totalPatients,
       totalAppointments,
       monthlyAppointments,
-      totalRevenue,
+      monthRevenue,
       planBreakdown
     ] = await Promise.all([
       prisma.organization.count(),
       prisma.organization.count({ where: { status: 'active' } }),
       prisma.organization.count({ where: { status: 'suspended' } }),
-      prisma.user.count({ where: { role: { not: 'superadmin' } } }),
-      prisma.user.count({ where: { status: 'active', role: { not: 'superadmin' } } }),
+      prisma.user.count({ where: { role: STAFF } }),
+      prisma.user.count({ where: { status: 'active', role: STAFF } }),
+      prisma.user.count({ where: { status: 'active', role: 'patient' } }),
       prisma.patient.count(),
       prisma.appointment.count(),
       prisma.appointment.count({
@@ -405,16 +433,16 @@ router.get('/metrics', async (req, res) => {
           }
         }
       }),
-      prisma.payment.aggregate({ _sum: { value: true }, where: { status: 'paid' } }),
+      prisma.account.aggregate({ _sum: { value: true }, where: { type: 'receivable', ...paidInMonth() } }),
       prisma.organization.groupBy({ by: ['plan'], _count: { id: true } })
     ]);
 
     res.json({
       organizations: { total: totalOrgs, active: activeOrgs, suspended: suspendedOrgs },
       users: { total: totalUsers, active: activeUsers },
-      patients: totalPatients,
+      patients: { total: totalPatients, withPortal: portalUsers },
       appointments: { total: totalAppointments, monthly: monthlyAppointments },
-      revenue: { total: Number(totalRevenue._sum.value || 0) },
+      revenue: { monthly: Number(monthRevenue._sum.value || 0) },
       planBreakdown: planBreakdown.map(p => ({ plan: p.plan, count: p._count.id }))
     });
   } catch (err) {

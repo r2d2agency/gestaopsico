@@ -2,7 +2,7 @@ import { useState } from "react";
 import { motion } from "framer-motion";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
-  Plus, CreditCard, Check, Edit, Trash2, Users, Building2,
+  Plus, CreditCard, Check, Edit, Trash2, Users,
   ToggleLeft, ToggleRight, Star
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -151,11 +151,6 @@ export default function AdminPlans() {
               </div>
 
               <div className="bg-muted/50 rounded-lg p-4 space-y-3">
-                <p className="text-sm font-semibold text-foreground">Módulos</p>
-                <div className="flex items-center justify-between">
-                  <Label>Modo Clínica</Label>
-                  <Switch checked={form.hasClinicMode} onCheckedChange={v => set("hasClinicMode", v)} />
-                </div>
                 <div className="flex items-center justify-between">
                   <Label>Destacar como Recomendado</Label>
                   <Switch checked={form.isRecommended} onCheckedChange={v => set("isRecommended", v)} />
@@ -238,7 +233,6 @@ export default function AdminPlans() {
 
               <div className="flex items-center gap-2 text-xs text-muted-foreground mb-3">
                 <span>Trial: {plan.trialDays} dias</span>
-                {plan.hasClinicMode && <Badge variant="outline" className="text-[10px]"><Building2 className="w-3 h-3 mr-1" />Clínica</Badge>}
               </div>
 
               <ul className="space-y-1.5 mb-4">

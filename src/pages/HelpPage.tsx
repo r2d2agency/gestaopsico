@@ -56,9 +56,9 @@ const helpItems: HelpItem[] = [
   { icon: CreditCard, title: "Financeiro (Paciente)", description: "Veja suas cobranças, sessões realizadas e status de pagamento.", path: "/portal/financeiro", roles: ["patient"], area: "portal" },
 
   // Admin / Superadmin
-  { icon: Shield, title: "Painel Admin", description: "Visão geral do sistema: organizações ativas, usuários, métricas globais e gestão de assinaturas.", path: "/admin", roles: ["superadmin"], area: "admin" },
-  { icon: Building2, title: "Organizações", description: "Crie e gerencie clínicas e consultórios individuais. Controle status (ativo/suspenso), limites de usuários e planos.", path: "/admin/organizacoes", roles: ["superadmin"], area: "admin" },
-  { icon: Users, title: "Usuários (Admin)", description: "Cadastre profissionais com CRP, telefone e especialidade. Defina perfis: Admin, Profissional, Secretária, Financeiro, Secretária+Financeiro.", path: "/admin/usuarios", roles: ["superadmin"], area: "admin" },
+  { icon: Shield, title: "Painel Admin", description: "Números gerais do sistema: clínicas, equipes, pacientes e consultas.", path: "/admin", roles: ["superadmin"], area: "admin" },
+  { icon: Building2, title: "Clínicas", description: "Crie clínicas, troque o plano e o limite de pessoas, suspenda e reative.", path: "/admin/organizacoes", roles: ["superadmin"], area: "admin" },
+  { icon: Users, title: "Usuários (Admin)", description: "Contas da equipe das clínicas e, em outra aba, os pacientes com login no portal.", path: "/admin/usuarios", roles: ["superadmin"], area: "admin" },
   { icon: CreditCard, title: "Planos", description: "Gerencie planos de assinatura (Essencial, Profissional, Clínica) com preços, limites e funcionalidades incluídas.", path: "/admin/planos", roles: ["superadmin"], area: "admin" },
   { icon: Palette, title: "Branding", description: "Configure logo, nome do sistema, favicon e cores globais da plataforma.", path: "/admin/branding", roles: ["superadmin"], area: "admin" },
   { icon: Cpu, title: "Agentes de IA", description: "Crie e configure agentes de IA personalizados para automação e assistência clínica.", path: "/admin/agentes-ia", roles: ["superadmin"], area: "admin" },

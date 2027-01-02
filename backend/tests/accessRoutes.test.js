@@ -317,3 +317,42 @@ test('superadmin: conta nova já tem vínculo, e papel e situação valem de ver
   await call('super', 'PATCH', '/admin/users/psi/status', { status: 'active' });
   assert.equal((await call('psi', 'GET', '/auth/me')).status, 200);
 });
+
+test('suspender a clínica bloqueia todos sem mexer nas contas; reativar devolve cada um como estava', async () => {
+  await call('dono', 'PATCH', '/team/fin/status', { status: 'inactive' });
+  await call('super', 'PATCH', '/admin/organizations/A/status', { status: 'suspended' });
+  for (const id of ['dono', 'sec', 'pacUser']) {
+    assert.equal(user(id).status, 'active');
+    assert.equal((await call(id, 'GET', '/auth/me')).status, 403);
+  }
+  const back = await call('super', 'PATCH', '/admin/organizations/A/status', { status: 'active' });
+  assert.equal(back.body.restored, 0);
+  for (const id of ['dono', 'sec', 'pacUser']) assert.equal((await call(id, 'GET', '/auth/me')).status, 200);
+  assert.equal((await call('fin', 'GET', '/auth/me')).status, 403);
+});
+
+test('reativar clínica suspensa do jeito antigo devolve as contas, menos as desativadas de propósito', async () => {
+  await call('dono', 'PATCH', '/team/fin/status', { status: 'inactive' });
+  db.user.push({ id: 'pac2', name: 'pac2', email: 'pac2@x.test', role: 'patient', status: 'active', organizationId: 'A', patientId: 'p2' });
+  await call('psi', 'PATCH', '/portal/access/p2', { status: 'inactive' });
+  db.user.filter((u) => u.organizationId === 'A').forEach((u) => { u.status = 'inactive'; });
+  db.organization[0].status = 'suspended';
+  const back = await call('super', 'PATCH', '/admin/organizations/A/status', { status: 'active' });
+  assert.equal(back.body.restored, 5); // dono, psi, psi2, sec e pacUser
+  assert.equal(user('fin').status, 'inactive');
+  assert.equal(user('pac2').status, 'inactive');
+  assert.equal(user('dono').status, 'active');
+  assert.equal(user('donoB').status, 'active');
+});
+
+test('superadmin: equipe e pacientes em listas separadas, e ninguém muda a própria conta', async () => {
+  const ids = async (q) => (await call('super', 'GET', `/admin/users?${q}`)).body.data.map((u) => u.id).sort();
+  assert.deepEqual(await ids('kind=patient'), ['pacUser']);
+  assert.deepEqual(await ids('kind=patient&role=admin'), ['pacUser']);
+  assert.equal((await ids('kind=staff')).includes('pacUser'), false);
+  assert.deepEqual(await ids('kind=staff&role=admin'), ['dono', 'donoB']);
+  assert.equal((await ids('role=patient')).includes('pacUser'), false);
+  assert.equal((await call('super', 'PATCH', '/admin/users/super/status', { status: 'inactive' })).status, 400);
+  assert.equal((await call('super', 'PATCH', '/admin/users/super/role', { role: 'admin' })).status, 400);
+  assert.equal((await call('dono', 'GET', '/admin/users')).status, 403);
+});

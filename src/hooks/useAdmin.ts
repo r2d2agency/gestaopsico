@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { adminApi, type Organization, type AdminUser } from "@/lib/adminApi";
 import { toast } from "@/hooks/use-toast";
 
@@ -14,6 +14,7 @@ export function useOrganizations(params?: Record<string, string>) {
   return useQuery({
     queryKey: ["admin", "organizations", params],
     queryFn: () => adminApi.listOrganizations(params),
+    placeholderData: keepPreviousData,
     retry: false,
   });
 }
@@ -22,6 +23,7 @@ export function useAdminUsers(params?: Record<string, string>) {
   return useQuery({
     queryKey: ["admin", "users", params],
     queryFn: () => adminApi.listUsers(params),
+    placeholderData: keepPreviousData,
     retry: false,
   });
 }
@@ -32,7 +34,7 @@ export function useCreateOrganization() {
     mutationFn: (data: Partial<Organization>) => adminApi.createOrganization(data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["admin"] });
-      toast({ title: "Organização criada com sucesso" });
+      toast({ title: "Clínica criada!" });
     },
     onError: (err: Error) => toast({ title: "Erro", description: err.message, variant: "destructive" }),
   });
@@ -42,9 +44,12 @@ export function useToggleOrgStatus() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ id, status }: { id: string; status: string }) => adminApi.toggleOrgStatus(id, status),
-    onSuccess: () => {
+    onSuccess: (org) => {
       qc.invalidateQueries({ queryKey: ["admin"] });
-      toast({ title: "Status atualizado" });
+      toast({
+        title: org.status === "active" ? "Clínica reativada!" : "Clínica suspensa!",
+        description: org.restored ? `${org.restored} ${org.restored === 1 ? "conta que estava desativada voltou" : "contas que estavam desativadas voltaram"}.` : undefined,
+      });
     },
     onError: (err: Error) => toast({ title: "Erro", description: err.message, variant: "destructive" }),
   });
@@ -57,7 +62,7 @@ export function useUpdateOrganization() {
       adminApi.updateOrganization(id, data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["admin"] });
-      toast({ title: "Organização atualizada" });
+      toast({ title: "Clínica salva!" });
     },
     onError: (err: Error) => toast({ title: "Erro", description: err.message, variant: "destructive" }),
   });
@@ -66,7 +71,7 @@ export function useUpdateOrganization() {
 export function useResetUserPassword() {
   return useMutation({
     mutationFn: ({ id, password }: { id: string; password: string }) => adminApi.resetUserPassword(id, password),
-    onSuccess: () => toast({ title: "Senha redefinida" }),
+    onSuccess: () => toast({ title: "Senha trocada!" }),
     onError: (err: Error) => toast({ title: "Erro", description: err.message, variant: "destructive" }),
   });
 }
@@ -77,7 +82,7 @@ export function useAssistedAccess() {
     onSuccess: ({ token }) => {
       sessionStorage.setItem("assisted_access_token", token);
       window.open(`/?assisted_access=1`, "_blank");
-      toast({ title: "Acesso assistido gerado", description: "Use o token temporário na nova aba (15 minutos)." });
+      toast({ title: "Acesso assistido gerado", description: "A conta abriu em outra aba e vale por 15 minutos." });
     },
     onError: (err: Error) => toast({ title: "Erro", description: err.message, variant: "destructive" }),
   });
@@ -90,7 +95,7 @@ export function useCreateUser() {
       adminApi.createUser(data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["admin"] });
-      toast({ title: "Usuário criado com sucesso" });
+      toast({ title: "Conta criada!" });
     },
     onError: (err: Error) => toast({ title: "Erro", description: err.message, variant: "destructive" }),
   });
@@ -102,7 +107,7 @@ export function useToggleUserStatus() {
     mutationFn: ({ id, status }: { id: string; status: string }) => adminApi.toggleUserStatus(id, status),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["admin"] });
-      toast({ title: "Status do usuário atualizado" });
+      toast({ title: "Acesso atualizado!" });
     },
     onError: (err: Error) => toast({ title: "Erro", description: err.message, variant: "destructive" }),
   });
@@ -114,7 +119,7 @@ export function useChangeUserRole() {
     mutationFn: ({ id, role }: { id: string; role: string }) => adminApi.changeUserRole(id, role),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["admin"] });
-      toast({ title: "Perfil do usuário atualizado" });
+      toast({ title: "Papel atualizado!" });
     },
     onError: (err: Error) => toast({ title: "Erro", description: err.message, variant: "destructive" }),
   });

@@ -1,4 +1,5 @@
 import { Link, useLocation } from "react-router-dom";
+import { cn } from "@/lib/utils";
 import {
   LayoutDashboard, Building2, Users, CreditCard, ArrowLeft,
   Shield, Bot, Key, Palette,
@@ -6,7 +7,7 @@ import {
 
 const navItems = [
   { icon: LayoutDashboard, label: "Visão Geral", path: "/admin" },
-  { icon: Building2, label: "Organizações", path: "/admin/organizacoes" },
+  { icon: Building2, label: "Clínicas", path: "/admin/organizacoes" },
   { icon: Users, label: "Usuários", path: "/admin/usuarios" },
   { icon: CreditCard, label: "Planos", path: "/admin/planos" },
   { icon: Palette, label: "Identidade Visual", path: "/admin/branding" },
@@ -14,11 +15,13 @@ const navItems = [
   { icon: Key, label: "Provedores IA", path: "/admin/provedores-ia" },
 ];
 
-export default function AdminSidebar() {
+export default function AdminSidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
   const location = useLocation();
 
   return (
-    <aside className="fixed left-0 top-0 z-40 h-screen w-64 bg-sidebar text-sidebar-foreground flex flex-col">
+    <>
+    {open && <div className="fixed inset-0 z-40 bg-black/60 md:hidden" onClick={onClose} />}
+    <aside className={cn("fixed left-0 top-0 z-50 h-dvh w-64 bg-sidebar text-sidebar-foreground flex-col md:flex", open ? "flex" : "hidden")}>
       <div className="flex items-center gap-3 px-6 py-6 border-b border-sidebar-border">
         <div className="w-9 h-9 rounded-lg bg-destructive/80 flex items-center justify-center">
           <Shield className="w-5 h-5 text-destructive-foreground" />
@@ -39,6 +42,7 @@ export default function AdminSidebar() {
             <Link
               key={item.path}
               to={item.path}
+              onClick={onClose}
               className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-200 ${
                 isActive
                   ? "bg-sidebar-accent text-sidebar-primary"
@@ -62,5 +66,6 @@ export default function AdminSidebar() {
         </Link>
       </div>
     </aside>
+    </>
   );
 }

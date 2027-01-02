@@ -7,6 +7,8 @@ export interface Organization {
   slug: string;
   type: "clinic" | "individual";
   plan: string;
+  planId?: string | null;
+  planRef?: { name: string } | null;
   status: "active" | "inactive" | "suspended";
   maxUsers: number;
   phone?: string;
@@ -16,16 +18,6 @@ export interface Organization {
   createdAt: string;
   updatedAt: string;
   _count?: { users: number };
-  subscriptions?: Subscription[];
-}
-
-export interface Subscription {
-  id: string;
-  plan: string;
-  status: string;
-  startDate: string;
-  endDate?: string;
-  value: number;
 }
 
 export interface AdminUser {
@@ -46,9 +38,9 @@ export interface AdminUser {
 export interface AdminMetrics {
   organizations: { total: number; active: number; suspended: number };
   users: { total: number; active: number };
-  patients: number;
+  patients: { total: number; withPortal: number };
   appointments: { total: number; monthly: number };
-  revenue: { total: number };
+  revenue: { monthly: number };
   planBreakdown: { plan: string; count: number }[];
 }
 
@@ -62,8 +54,8 @@ export const adminApi = {
   createOrganization: (data: Partial<Organization>) =>
     apiRequest<Organization>("/admin/organizations", { method: "POST", body: data }),
   toggleOrgStatus: (id: string, status: string) =>
-    apiRequest<Organization>(`/admin/organizations/${id}/status`, { method: "PATCH", body: { status } }),
-  updateOrganization: (id: string, data: Partial<Organization> & { planId?: string | null; mode?: string }) =>
+    apiRequest<Organization & { restored: number }>(`/admin/organizations/${id}/status`, { method: "PATCH", body: { status } }),
+  updateOrganization: (id: string, data: Partial<Organization>) =>
     apiRequest<Organization>(`/admin/organizations/${id}`, { method: "PATCH", body: data }),
 
   // Usuários
@@ -84,8 +76,4 @@ export const adminApi = {
 
   // Métricas
   getMetrics: () => apiRequest<AdminMetrics>("/admin/metrics"),
-
-  // Planos
-  createSubscription: (orgId: string, data: { plan: string; value: number; startDate?: string }) =>
-    apiRequest<Subscription>(`/admin/organizations/${orgId}/subscription`, { method: "POST", body: data }),
 };

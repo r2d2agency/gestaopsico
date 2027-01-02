@@ -3,10 +3,8 @@ import {
   Building2,
   Users,
   UserCheck,
-  Activity,
   DollarSign,
   Calendar,
-  TrendingUp,
   AlertTriangle,
 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -17,8 +15,7 @@ import { useAdminMetrics } from "@/hooks/useAdmin";
 export default function AdminDashboard() {
   const { data: metrics, isLoading, isError, error } = useAdminMetrics();
 
-  const fmt = (v: number) =>
-    (v / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+  const fmt = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
   if (isLoading) {
     return (
@@ -32,7 +29,7 @@ export default function AdminDashboard() {
           </p>
         </div>
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-          {Array.from({ length: 8 }).map((_, i) => (
+          {Array.from({ length: 6 }).map((_, i) => (
             <Skeleton key={i} className="h-28 rounded-xl" />
           ))}
         </div>
@@ -78,61 +75,13 @@ export default function AdminDashboard() {
         </p>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-        <StatCard
-          label="Organizações"
-          value={String(metrics.organizations.total)}
-          icon={Building2}
-          change={`${metrics.organizations.active} ativas`}
-          changeType="positive"
-        />
-        <StatCard
-          label="Suspensas"
-          value={String(metrics.organizations.suspended)}
-          icon={AlertTriangle}
-          change="Organizações suspensas"
-          changeType="negative"
-        />
-        <StatCard
-          label="Usuários Ativos"
-          value={String(metrics.users.active)}
-          icon={UserCheck}
-          change={`${metrics.users.total} total`}
-        />
-        <StatCard
-          label="Pacientes"
-          value={String(metrics.patients)}
-          icon={Users}
-          change="Total no sistema"
-        />
-      </div>
-
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-        <StatCard
-          label="Consultas do Mês"
-          value={String(metrics.appointments.monthly)}
-          icon={Calendar}
-          change={`${metrics.appointments.total} total`}
-        />
-        <StatCard
-          label="Receita Total"
-          value={fmt(metrics.revenue.total)}
-          icon={DollarSign}
-          change="Pagamentos confirmados"
-          changeType="positive"
-        />
-        <StatCard
-          label="Planos Ativos"
-          value={String(metrics.planBreakdown.length)}
-          icon={TrendingUp}
-          change="Tipos de plano em uso"
-        />
-        <StatCard
-          label="Taxa de Atividade"
-          value={metrics.users.total ? `${Math.round((metrics.users.active / metrics.users.total) * 100)}%` : "0%"}
-          icon={Activity}
-          change="Usuários ativos vs total"
-        />
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <StatCard label="Clínicas ativas" value={String(metrics.organizations.active)} icon={Building2} change={`${metrics.organizations.total} no total`} />
+        <StatCard label="Clínicas suspensas" value={String(metrics.organizations.suspended)} icon={AlertTriangle} />
+        <StatCard label="Pessoas nas equipes" value={String(metrics.users.active)} icon={UserCheck} change={`${metrics.users.total - metrics.users.active} desativadas`} />
+        <StatCard label="Pacientes cadastrados" value={String(metrics.patients.total)} icon={Users} change={`${metrics.patients.withPortal} com portal`} />
+        <StatCard label="Consultas no mês" value={String(metrics.appointments.monthly)} icon={Calendar} change={`${metrics.appointments.total} no total`} />
+        <StatCard label="Recebido pelas clínicas no mês" value={fmt(metrics.revenue.monthly)} icon={DollarSign} />
       </div>
 
       {metrics.planBreakdown.length > 0 && (
@@ -142,7 +91,7 @@ export default function AdminDashboard() {
           className="rounded-xl border border-border bg-card p-6"
         >
           <h3 className="font-display font-semibold text-foreground mb-4">
-            Distribuição de Planos
+            Clínicas por plano
           </h3>
           <div className="grid gap-3 sm:grid-cols-3">
             {metrics.planBreakdown.map((p) => (
