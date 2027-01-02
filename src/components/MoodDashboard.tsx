@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { moodApi, type MoodEntry, type MoodStats } from "@/lib/portalApi";
 import { toast } from "sonner";
+import { dayOf } from "@/components/financeiro/shared";
 
 const MOODS = [
   { label: "Muito mal", icon: Frown, color: "text-destructive", bg: "bg-destructive" },
@@ -45,10 +46,9 @@ export default function MoodDashboard({ patientId, patientName, showAiAnalysis }
 
   if (!entries.length) {
     return (
-      <div className="text-center py-12 text-muted-foreground">
-        <Smile className="w-12 h-12 mx-auto mb-3 opacity-40" />
-        <p>Nenhum registro de humor deste paciente</p>
-        <p className="text-sm mt-1">O paciente precisa acessar o portal para registrar</p>
+      <div className="space-y-4">
+        <h2 className="font-semibold text-foreground">Humor</h2>
+        <p className="rounded-xl border bg-card px-5 py-8 text-center text-sm text-muted-foreground">Nenhum registro nos últimos 90 dias. O paciente registra o humor pelo portal.</p>
       </div>
     );
   }
@@ -77,17 +77,17 @@ export default function MoodDashboard({ patientId, patientName, showAiAnalysis }
     <div className="space-y-6">
       {patientName && (
         <div className="flex items-center justify-between">
-          <h2 className="text-lg font-display font-bold text-foreground">
-            Humor de {patientName}
+          <h2 className="font-semibold text-foreground">
+            Humor
           </h2>
           {showAiAnalysis && entries.length >= 3 && (
             <Button
               onClick={handleAiAnalysis}
               disabled={aiLoading}
-              className="gradient-primary border-0 shadow-glow"
+              variant="outline"
               size="sm"
             >
-              {aiLoading ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Sparkles className="w-4 h-4 mr-2" />}
+              {aiLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
               Analisar com IA
             </Button>
           )}
@@ -145,14 +145,14 @@ export default function MoodDashboard({ patientId, patientName, showAiAnalysis }
                   animate={{ height: `${(entry.mood / 5) * 100}%` }}
                   transition={{ delay: i * 0.01 }}
                   className={`flex-1 rounded-t-sm ${m.bg} opacity-80 hover:opacity-100 transition-opacity cursor-pointer`}
-                  title={`${new Date(entry.date).toLocaleDateString("pt-BR")} - ${m.label}`}
+                  title={`${dayOf(entry.date)} - ${m.label}`}
                 />
               );
             })}
           </div>
           <div className="flex justify-between text-[10px] text-muted-foreground mt-1">
-            <span>{entries[0] ? new Date(entries[0].date).toLocaleDateString("pt-BR") : ""}</span>
-            <span>{entries[entries.length - 1] ? new Date(entries[entries.length - 1].date).toLocaleDateString("pt-BR") : ""}</span>
+            <span>{entries[0] ? dayOf(entries[0].date) : ""}</span>
+            <span>{entries[entries.length - 1] ? dayOf(entries[entries.length - 1].date) : ""}</span>
           </div>
         </CardContent>
       </Card>
@@ -231,7 +231,7 @@ export default function MoodDashboard({ patientId, patientName, showAiAnalysis }
                     <div className="flex items-center gap-2">
                       <span className="text-sm font-medium text-foreground">{m.label}</span>
                       <span className="text-xs text-muted-foreground">
-                        {new Date(entry.date).toLocaleDateString("pt-BR")}
+                        {dayOf(entry.date)}
                       </span>
                     </div>
                     {entry.emotions?.length > 0 && (

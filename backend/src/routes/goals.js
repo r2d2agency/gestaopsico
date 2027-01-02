@@ -2,7 +2,7 @@ const express = require('express');
 
 const { authMiddleware } = require('../middleware/auth');
 const { loadAccess } = require('../middleware/access');
-const { loadAccessOrPatient, resolveAllowedPatientId } = require('../services/patientGuard');
+const { loadAccessOrPatient, resolveAllowedPatientId, resolveManagedPatientId } = require('../services/patientGuard');
 
 const router = express.Router();
 const prisma = require('../db');
@@ -11,10 +11,10 @@ router.use(authMiddleware);
 router.use(loadAccessOrPatient(loadAccess));
 
 /** Carrega o item só se o paciente dele for acessível para quem pede. */
-async function loadOwned(req) {
+async function loadOwned(req, resolve = resolveManagedPatientId) {
   const item = await prisma.goal.findUnique({ where: { id: req.params.id }, select: { id: true, patientId: true } });
   if (!item) return null;
-  return (await resolveAllowedPatientId(req, item.patientId)) ? item : null;
+  return (await resolve(req, item.patientId)) ? item : null;
 }
 
 // GET /api/goals?patientId=...
@@ -42,7 +42,8 @@ router.post('/', async (req, res) => {
   try {
     let { patientId, title, description, status, progress, targetDate } = req.body;
 
-    patientId = await resolveAllowedPatientId(req, patientId);
+    if (!title?.trim()) return res.status(400).json({ error: 'Informe o título' });
+    patientId = await resolveManagedPatientId(req, patientId);
     if (!patientId) return res.status(404).json({ error: 'Paciente não encontrado' });
 
     const goal = await prisma.goal.create({
@@ -72,8 +73,8 @@ router.put('/:id', async (req, res) => {
       description,
       status,
       progress,
-      targetDate: targetDate ? new Date(targetDate) : undefined,
-      completedAt: completedAt ? new Date(completedAt) : (status === 'completed' ? new Date() : undefined),
+      targetDate: targetDate === undefined ? undefined : targetDate ? new Date(targetDate) : null,
+      completedAt: completedAt ? new Date(completedAt) : (status === undefined ? undefined : status === 'completed' ? new Date() : null),
     };
 
     const goal = await prisma.goal.update({

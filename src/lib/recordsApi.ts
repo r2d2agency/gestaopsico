@@ -24,22 +24,8 @@ export interface RecordData {
   updatedAt?: string;
   patient?: { id: string; name: string };
   couple?: { id: string; name: string };
+  professional?: { id: string; name: string } | null;
   appointment?: { id: string; date: string; time: string; type: string; mode?: string };
-}
-
-export interface PatientTimeline {
-  records: RecordData[];
-  totalSessions: number;
-  themes: { name: string; count: number }[];
-}
-
-export interface ClinicalDashboard {
-  activePatients: number;
-  totalRecords: number;
-  recentRecords: RecordData[];
-  incompleteRecords: number;
-  patientFrequency: { patientId: string; patientName: string; count: number }[];
-  themes: { name: string; count: number }[];
 }
 
 export interface PatientAnalysis {
@@ -69,8 +55,8 @@ export const recordsApi = {
   get: (id: string) => apiRequest<RecordData>(`/prontuarios/${id}`),
   create: (data: Partial<RecordData>) => apiRequest<RecordData>("/prontuarios", { method: "POST", body: data }),
   update: (id: string, data: Partial<RecordData>) => apiRequest<RecordData>(`/prontuarios/${id}`, { method: "PUT", body: data }),
-  patientTimeline: (patientId: string) => apiRequest<PatientTimeline>(`/prontuarios/patient-timeline/${patientId}`),
-  clinicalDashboard: (patientId?: string) => apiRequest<ClinicalDashboard>(`/prontuarios/clinical-dashboard${patientId ? `?patientId=${patientId}` : ""}`),
+  /** Por paciente ou casal: quantos registros e a data do último. */
+  summary: () => apiRequest<Record<string, { count: number; last: string }>>("/prontuarios/resumo"),
   organizeWithAi: (id: string) => apiRequest<{ success: boolean; record: RecordData }>(`/prontuarios/${id}/organize-ai`, { method: "POST" }),
   clinicalSupport: (id: string) => apiRequest<{ success: boolean; clinicalSupport: string; disclaimer: string }>(`/prontuarios/${id}/clinical-support`, { method: "POST" }),
   patientAnalysis: (patientId: string) => apiRequest<PatientAnalysis>(`/prontuarios/patient-analysis/${patientId}`, { method: "POST" }),

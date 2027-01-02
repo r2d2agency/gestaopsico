@@ -174,7 +174,7 @@ export default function PatientFinancial({ patientId, patientName }: Props) {
 
       {/* Sessões a faturar */}
       <Card className="border-border/60">
-        <CardHeader className="pb-3 flex flex-row items-start justify-between gap-3">
+        <CardHeader className="pb-3 flex flex-row flex-wrap items-start justify-between gap-3">
           <div>
             <CardTitle className="text-base flex items-center gap-2">
               <Receipt className="w-4 h-4 text-primary" />
@@ -185,7 +185,7 @@ export default function PatientFinancial({ patientId, patientName }: Props) {
             </p>
           </div>
           {unbilledSessions.length > 0 && (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button variant="outline" size="sm" onClick={selectAllUnbilled}>
                 {selectedSessions.size === unbilledSessions.length ? "Limpar" : "Todas"}
               </Button>
@@ -252,7 +252,7 @@ export default function PatientFinancial({ patientId, patientName }: Props) {
 
       {/* Faturas / contas */}
       <Card className="border-border/60">
-        <CardHeader className="pb-3 flex flex-row items-start justify-between gap-3">
+        <CardHeader className="pb-3 flex flex-row flex-wrap items-start justify-between gap-3">
           <div>
             <CardTitle className="text-base flex items-center gap-2">
               <FileText className="w-4 h-4 text-primary" />
@@ -263,7 +263,7 @@ export default function PatientFinancial({ patientId, patientName }: Props) {
             </p>
           </div>
           {accounts.some(a => a.status !== "paid" && a.status !== "cancelled") && (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button variant="outline" size="sm" onClick={selectAllOpen}>
                 {selectedAccounts.size > 0 ? "Limpar" : "Em aberto"}
               </Button>

@@ -27,6 +27,7 @@ function hidePrivateNotes(context, record) {
   return { ...record, privateNotes: null };
 }
 const { logAudit } = require('../services/auditService');
+const { callAi, parseAiJson, requireAiKey, sendAiError } = require('../services/aiService');
 
 const router = express.Router();
 const prisma = require('../db');
@@ -52,6 +53,7 @@ router.get('/', requireScope('private', 'clinic'), async (req, res) => {
       include: {
         patient: { select: { id: true, name: true } },
         couple: { select: { id: true, name: true } },
+        professional: { select: { id: true, name: true } },
         appointment: { select: { id: true, date: true, time: true, type: true, mode: true } },
         testAssignments: { select: { id: true, score: true, classification: true, template: { select: { title: true, category: true } } } }
       },
@@ -63,111 +65,23 @@ router.get('/', requireScope('private', 'clinic'), async (req, res) => {
   }
 });
 
-// GET /api/prontuarios/patient-timeline/:patientId
-router.get('/patient-timeline/:patientId', requireScope('private', 'clinic'), async (req, res) => {
+// GET /api/prontuarios/resumo - quantos registros e qual o último, por paciente e por casal
+router.get('/resumo', requireScope('private', 'clinic'), async (req, res) => {
   try {
     const where = recordWhere(req.access);
     if (!where) return res.status(403).json({ error: 'Sem permissão para este escopo' });
-    const records = await prisma.record.findMany({
-      where: { ...where, patientId: req.params.patientId },
-      include: {
-        appointment: { select: { id: true, date: true, time: true, type: true, mode: true } }
-      },
-      orderBy: { date: 'asc' }
-    });
-
-    // Extract themes frequency
-    const themesMap = {};
-    records.forEach(r => {
-      if (r.themes && Array.isArray(r.themes)) {
-        r.themes.forEach(t => {
-          themesMap[t] = (themesMap[t] || 0) + 1;
-        });
-      }
-    });
-
-    res.json({
-      records: records.map((r) => hidePrivateNotes(req.access, r)),
-      totalSessions: records.length,
-      themes: Object.entries(themesMap).map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count),
-    });
+    const records = await prisma.record.findMany({ where, select: { patientId: true, coupleId: true, date: true } });
+    const summary = {};
+    for (const r of records) {
+      const id = r.patientId || r.coupleId;
+      if (!id) continue;
+      const item = (summary[id] ||= { count: 0, last: r.date });
+      item.count += 1;
+      if (r.date > item.last) item.last = r.date;
+    }
+    res.json(summary);
   } catch (err) {
-    res.status(500).json({ error: 'Erro ao buscar timeline' });
-  }
-});
-
-// GET /api/prontuarios/clinical-dashboard
-router.get('/clinical-dashboard', requireScope('private', 'clinic'), async (req, res) => {
-  try {
-    const { patientId } = req.query;
-    const scoped = recordWhere(req.access);
-    if (!scoped) return res.status(403).json({ error: 'Sem permissão para este escopo' });
-    const now = new Date();
-    const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-
-    const scopedRecordWhere = { ...scoped };
-    if (patientId) scopedRecordWhere.patientId = patientId;
-
-    const patientWhere = { ...scoped, status: 'active' };
-    if (patientId) patientWhere.id = patientId;
-
-    const [totalPatients, recentRecords, allRecords, patientsWithRecords] = await Promise.all([
-      prisma.patient.count({ where: patientWhere }),
-      prisma.record.findMany({
-        where: { ...scopedRecordWhere, date: { gte: thirtyDaysAgo } },
-        include: { patient: { select: { id: true, name: true } } },
-        orderBy: { date: 'desc' },
-        take: 10,
-      }),
-      prisma.record.findMany({
-        where: scopedRecordWhere,
-        select: { id: true, patientId: true, content: true, complaint: true, keyPoints: true, themes: true, date: true },
-      }),
-      prisma.record.groupBy({
-        by: ['patientId'],
-        where: { ...scopedRecordWhere, patientId: { not: null } },
-        _count: { id: true },
-        orderBy: { _count: { id: 'desc' } },
-        take: 10,
-      }),
-    ]);
-
-    // Find incomplete records (missing key structured fields)
-    const incompleteRecords = allRecords.filter(r =>
-      !r.complaint && !r.keyPoints && !r.content
-    ).length;
-
-    // Themes across all records
-    const themesMap = {};
-    allRecords.forEach(r => {
-      if (r.themes && Array.isArray(r.themes)) {
-        r.themes.forEach(t => { themesMap[t] = (themesMap[t] || 0) + 1; });
-      }
-    });
-
-    // Get patient names for frequency list
-    const patientIds = patientsWithRecords.map(p => p.patientId).filter(Boolean);
-    const patientNames = await prisma.patient.findMany({
-      where: { id: { in: patientIds } },
-      select: { id: true, name: true },
-    });
-    const nameMap = Object.fromEntries(patientNames.map(p => [p.id, p.name]));
-
-    res.json({
-      activePatients: totalPatients,
-      totalRecords: allRecords.length,
-      recentRecords,
-      incompleteRecords,
-      patientFrequency: patientsWithRecords.map(p => ({
-        patientId: p.patientId,
-        patientName: nameMap[p.patientId] || 'Desconhecido',
-        count: p._count.id,
-      })),
-      themes: Object.entries(themesMap).map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count).slice(0, 15),
-    });
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Erro ao carregar dashboard clínico' });
+    res.status(500).json({ error: 'Erro ao resumir os prontuários' });
   }
 });
 
@@ -270,8 +184,7 @@ router.post('/:id/organize-ai', async (req, res) => {
     if (!record) return res.status(404).json({ error: 'Prontuário não encontrado' });
 
     // Find AI provider key
-    const providerKey = await findAiKey(req.userId);
-    if (!providerKey) return res.status(400).json({ error: 'Nenhuma chave de IA configurada. Configure em Configurações > IA.' });
+    const providerKey = await requireAiKey(req.userId);
 
     const rawContent = [record.content, record.complaint, record.keyPoints, record.clinicalObservations, record.interventions, record.evolution, record.nextSteps]
       .filter(Boolean).join('\n\n');
@@ -295,28 +208,22 @@ Organize o texto a seguir nas seguintes seções, retornando em formato JSON:
 
 Mantenha linguagem neutra, profissional e objetiva. Preserve o conteúdo original sem adicionar interpretações clínicas.`;
 
-    const result = await callAiProvider(providerKey.provider, providerKey.apiKey, [
+    const result = await callAi(providerKey, [
       { role: 'system', content: systemPrompt },
       { role: 'user', content: `Paciente: ${record.patient?.name || 'Não identificado'}\nData: ${record.date}\n\nConteúdo da sessão:\n${rawContent}` }
-    ], providerKey.model);
+    ], { json: true });
 
     // Try to parse JSON from AI response
-    let organized;
-    try {
-      const jsonMatch = result.match(/\{[\s\S]*\}/);
-      organized = jsonMatch ? JSON.parse(jsonMatch[0]) : null;
-    } catch { organized = null; }
+    const organized = parseAiJson(result);
 
     if (organized) {
       // Update record with structured data
       const updateData = {};
-      if (organized.complaint) updateData.complaint = organized.complaint;
-      if (organized.keyPoints) updateData.keyPoints = organized.keyPoints;
-      if (organized.clinicalObservations) updateData.clinicalObservations = organized.clinicalObservations;
-      if (organized.interventions) updateData.interventions = organized.interventions;
-      if (organized.evolution) updateData.evolution = organized.evolution;
-      if (organized.nextSteps) updateData.nextSteps = organized.nextSteps;
-      if (organized.themes) updateData.themes = organized.themes;
+      // Só preenche campo vazio: o que a pessoa escreveu nunca é trocado pela IA.
+      for (const field of ['complaint', 'keyPoints', 'clinicalObservations', 'interventions', 'evolution', 'nextSteps']) {
+        if (organized[field] && !record[field]?.trim()) updateData[field] = [organized[field]].flat().join('\n');
+      }
+      if (Array.isArray(organized.themes)) updateData.themes = organized.themes.map(String);
       if (organized.summary) updateData.aiContent = organized.summary;
       updateData.updatedAt = new Date();
 
@@ -330,8 +237,7 @@ Mantenha linguagem neutra, profissional e objetiva. Preserve o conteúdo origina
       res.json({ success: true, record: updated, rawText: result });
     }
   } catch (err) {
-    console.error('Organize AI error:', err);
-    res.status(500).json({ error: 'Erro ao organizar com IA', details: err.message });
+    sendAiError(res, err, 'Erro ao organizar com IA');
   }
 });
 
@@ -346,8 +252,7 @@ router.post('/:id/clinical-support', async (req, res) => {
     });
     if (!record) return res.status(404).json({ error: 'Prontuário não encontrado' });
 
-    const providerKey = await findAiKey(req.userId);
-    if (!providerKey) return res.status(400).json({ error: 'Nenhuma chave de IA configurada.' });
+    const providerKey = await requireAiKey(req.userId);
 
     // Get previous records for this patient for evolution analysis
     const previousRecords = record.patientId ? await prisma.record.findMany({
@@ -379,10 +284,10 @@ Responda em formato organizado e conciso. Sempre deixe claro que são sugestões
 
     const userContent = `SESSÃO ATUAL:\n${currentContent}\n\n${previousSummary ? `HISTÓRICO (últimas sessões):\n${previousSummary}` : 'Sem histórico anterior disponível.'}`;
 
-    const result = await callAiProvider(providerKey.provider, providerKey.apiKey, [
+    const result = await callAi(providerKey, [
       { role: 'system', content: systemPrompt },
       { role: 'user', content: userContent }
-    ], providerKey.model);
+    ]);
 
     // Save as clinical support
     await prisma.record.update({
@@ -396,8 +301,7 @@ Responda em formato organizado e conciso. Sempre deixe claro que são sugestões
       disclaimer: 'Sugestão de apoio — não substitui avaliação profissional.'
     });
   } catch (err) {
-    console.error('Clinical support error:', err);
-    res.status(500).json({ error: 'Erro ao gerar apoio clínico', details: err.message });
+    sendAiError(res, err, 'Erro ao gerar apoio clínico');
   }
 });
 
@@ -414,8 +318,7 @@ router.post('/patient-analysis/:patientId', requireScope('private', 'clinic'), a
 
     if (records.length < 2) return res.status(400).json({ error: 'São necessárias pelo menos 2 sessões para análise evolutiva.' });
 
-    const providerKey = await findAiKey(req.userId);
-    if (!providerKey) return res.status(400).json({ error: 'Nenhuma chave de IA configurada.' });
+    const providerKey = await requireAiKey(req.userId);
 
     const sessionsSummary = records.map((r, i) =>
       `Sessão ${i + 1} (${new Date(r.date).toLocaleDateString('pt-BR')}): ${[r.complaint, r.keyPoints, r.content].filter(Boolean).join(' | ')} ${r.themes?.length ? `[Temas: ${r.themes.join(', ')}]` : ''}`
@@ -436,16 +339,12 @@ Responda em JSON com a seguinte estrutura:
   "overallProgress": "Resumo geral do progresso"
 }`;
 
-    const result = await callAiProvider(providerKey.provider, providerKey.apiKey, [
+    const result = await callAi(providerKey, [
       { role: 'system', content: systemPrompt },
       { role: 'user', content: `Histórico de ${records.length} sessões:\n\n${sessionsSummary}` }
-    ], providerKey.model);
+    ], { json: true });
 
-    let analysis;
-    try {
-      const jsonMatch = result.match(/\{[\s\S]*\}/);
-      analysis = jsonMatch ? JSON.parse(jsonMatch[0]) : { rawText: result };
-    } catch { analysis = { rawText: result }; }
+    const analysis = parseAiJson(result) || { rawText: result };
 
     res.json({
       success: true,
@@ -454,63 +353,8 @@ Responda em JSON com a seguinte estrutura:
       disclaimer: 'Análise de apoio — não substitui avaliação profissional.'
     });
   } catch (err) {
-    console.error('Patient analysis error:', err);
-    res.status(500).json({ error: 'Erro ao analisar evolução', details: err.message });
+    sendAiError(res, err, 'Erro ao analisar evolução');
   }
 });
-
-// Helper: Find AI key (user > org > global)
-async function findAiKey(userId) {
-  const keys = await prisma.aiProviderKey.findMany({
-    where: { OR: [{ userId }, { isGlobal: true }] },
-    orderBy: { createdAt: 'desc' }
-  });
-  // Prefer user key, then global
-  const userKey = keys.find(k => k.userId === userId);
-  const globalKey = keys.find(k => k.isGlobal);
-  const key = userKey || globalKey;
-  if (!key) return null;
-  
-  const modelMap = { openai: 'gpt-4o', claude: 'claude-sonnet-4-20250514', gemini: 'gemini-2.0-flash' };
-  return { provider: key.provider, apiKey: key.apiKey, model: modelMap[key.provider] || key.provider };
-}
-
-// AI provider call helper
-async function callAiProvider(provider, apiKey, messages, model) {
-  let url, body, headers;
-
-  if (provider === 'openai') {
-    url = 'https://api.openai.com/v1/chat/completions';
-    headers = { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' };
-    body = { model: model || 'gpt-4o', messages, max_tokens: 3000 };
-  } else if (provider === 'claude') {
-    url = 'https://api.anthropic.com/v1/messages';
-    headers = { 'x-api-key': apiKey, 'Content-Type': 'application/json', 'anthropic-version': '2023-06-01' };
-    const system = messages.find(m => m.role === 'system')?.content || '';
-    const msgs = messages.filter(m => m.role !== 'system');
-    body = { model: model || 'claude-sonnet-4-20250514', max_tokens: 3000, system, messages: msgs };
-  } else {
-    url = `https://generativelanguage.googleapis.com/v1beta/models/${model || 'gemini-2.0-flash'}:generateContent?key=${apiKey}`;
-    headers = { 'Content-Type': 'application/json' };
-    const systemPart = messages.find(m => m.role === 'system')?.content || '';
-    const parts = messages.filter(m => m.role !== 'system').map(m => ({
-      role: m.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: m.content }],
-    }));
-    body = {
-      systemInstruction: { parts: [{ text: systemPart }] },
-      contents: parts,
-      generationConfig: { maxOutputTokens: 3000 },
-    };
-  }
-
-  const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
-  const data = await response.json();
-  if (!response.ok) throw new Error(`${provider} API error: ${JSON.stringify(data)}`);
-
-  if (provider === 'openai') return data.choices[0].message.content;
-  if (provider === 'claude') return data.content[0].text;
-  return data.candidates?.[0]?.content?.parts?.[0]?.text || 'Sem resposta';
-}
 
 module.exports = router;

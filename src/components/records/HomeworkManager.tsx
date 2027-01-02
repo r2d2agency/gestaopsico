@@ -6,10 +6,10 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { CheckCircle2, Circle, Clock, Plus, Trash2, ListTodo, Loader2 } from "lucide-react";
+import { CheckCircle2, Circle, Clock, Plus, Trash2, Loader2 } from "lucide-react";
 import { format } from "date-fns";
-import { ptBR } from "date-fns/locale";
 import { toast } from "sonner";
+import { dayOf } from "@/components/financeiro/shared";
 import {
   Dialog,
   DialogContent,
@@ -21,9 +21,10 @@ import {
 
 interface HomeworkManagerProps {
   patientId: string;
+  canManage: boolean;
 }
 
-export default function HomeworkManager({ patientId }: HomeworkManagerProps) {
+export default function HomeworkManager({ patientId, canManage }: HomeworkManagerProps) {
   const queryClient = useQueryClient();
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [newTask, setNewTask] = useState({ title: "", description: "", dueDate: "" });
@@ -42,6 +43,7 @@ export default function HomeworkManager({ patientId }: HomeworkManagerProps) {
       setNewTask({ title: "", description: "", dueDate: "" });
       toast.success("Tarefa de casa definida!");
     },
+    onError: (err: Error) => toast.error(err.message),
   });
 
   const deleteTask = useMutation({
@@ -50,6 +52,7 @@ export default function HomeworkManager({ patientId }: HomeworkManagerProps) {
       queryClient.invalidateQueries({ queryKey: ["tasks", patientId] });
       toast.success("Tarefa excluída");
     },
+    onError: (err: Error) => toast.error(err.message),
   });
 
   const checkInTask = useMutation({
@@ -58,6 +61,7 @@ export default function HomeworkManager({ patientId }: HomeworkManagerProps) {
       queryClient.invalidateQueries({ queryKey: ["tasks", patientId] });
       toast.success("Tarefa marcada como concluída!");
     },
+    onError: (err: Error) => toast.error(err.message),
   });
 
   const handleAddTask = () => {
@@ -69,17 +73,17 @@ export default function HomeworkManager({ patientId }: HomeworkManagerProps) {
     <Card className="border-border/60">
       <CardHeader className="flex flex-row items-center justify-between pb-4">
         <div>
-          <CardTitle className="text-lg font-display flex items-center gap-2">
-            <ListTodo className="w-5 h-5 text-indigo-500" /> Tarefas de Casa
+          <CardTitle className="text-base font-semibold">
+            Tarefas de casa
           </CardTitle>
           <CardDescription>Atividades para o paciente realizar entre sessões</CardDescription>
         </div>
         <Dialog open={isAddOpen} onOpenChange={setIsAddOpen}>
-          <DialogTrigger asChild>
-            <Button size="sm" className="gap-1.5 h-8 rounded-lg">
-              <Plus className="w-3.5 h-3.5" /> Definir Tarefa
-            </Button>
-          </DialogTrigger>
+          {canManage && (
+            <DialogTrigger asChild>
+              <Button size="sm" variant="outline"><Plus className="w-4 h-4" />Nova tarefa</Button>
+            </DialogTrigger>
+          )}
           <DialogContent className="sm:max-w-[425px]">
             <DialogHeader>
               <DialogTitle>Nova Tarefa de Casa</DialogTitle>
@@ -154,7 +158,7 @@ export default function HomeworkManager({ patientId }: HomeworkManagerProps) {
                         {task.dueDate && (
                           <span className="text-[10px] flex items-center gap-1 text-muted-foreground">
                             <Clock className="w-3 h-3" />
-                            Prazo: {format(new Date(task.dueDate), "dd/MM/yyyy")}
+                            Prazo: {dayOf(task.dueDate)}
                           </span>
                         )}
                         {task.completedAt && (
@@ -165,15 +169,15 @@ export default function HomeworkManager({ patientId }: HomeworkManagerProps) {
                       </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1">
+                  {canManage && <div className="flex items-center gap-1">
                     {task.status !== "completed" && (
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="h-8 w-8 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 opacity-0 group-hover:opacity-100 transition-opacity"
+                        className="h-8 w-8 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50"
                         onClick={() => checkInTask.mutate(task.id)}
                         disabled={checkInTask.isPending}
-                        title="Marcar como concluída"
+                        title="Marcar como concluída" aria-label="Marcar como concluída"
                       >
                         {checkInTask.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
                       </Button>
@@ -181,14 +185,14 @@ export default function HomeworkManager({ patientId }: HomeworkManagerProps) {
                     <Button
                       variant="ghost"
                       size="icon"
-                      className="h-8 w-8 text-muted-foreground hover:text-destructive opacity-0 group-hover:opacity-100 transition-opacity"
-                      onClick={() => deleteTask.mutate(task.id)}
+                      className="h-8 w-8 text-muted-foreground hover:text-destructive"
+                      onClick={() => { if (confirm("Excluir a tarefa?")) deleteTask.mutate(task.id); }}
                       disabled={deleteTask.isPending}
-                      title="Excluir tarefa"
+                      title="Excluir tarefa" aria-label="Excluir tarefa"
                     >
                       <Trash2 className="w-4 h-4" />
                     </Button>
-                  </div>
+                  </div>}
                 </div>
               </div>
             ))}

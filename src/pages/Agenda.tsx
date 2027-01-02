@@ -147,6 +147,7 @@ export default function Agenda() {
   const routerNavigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const patientIdParam = searchParams.get("patientId");
+  const coupleIdParam = searchParams.get("coupleId");
   
   const { user } = useAuth();
   const role = user?.role || "professional";
@@ -192,11 +193,12 @@ export default function Agenda() {
   }, [dialogOpen]);
 
   useEffect(() => {
-    if (patientIdParam) {
-      setForm(prev => ({ ...prev, patient_id: patientIdParam, date: getLocalDateString(), time: "08:00" }));
+    if (patientIdParam || coupleIdParam) {
+      const who = coupleIdParam ? { type: "couple" as const, couple_id: coupleIdParam } : { patient_id: patientIdParam! };
+      setForm(prev => ({ ...prev, ...who, date: getLocalDateString(), time: "08:00" }));
       setDialogOpen(true);
     }
-  }, [patientIdParam]);
+  }, [patientIdParam, coupleIdParam]);
   const [blockReason, setBlockReason] = useState("");
   const [blockTime, setBlockTime] = useState("");
   const [blockEndTime, setBlockEndTime] = useState("");

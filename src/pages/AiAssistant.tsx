@@ -11,7 +11,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Label } from "@/components/ui/label";
 import { toast } from "@/hooks/use-toast";
-import { useAiAgents, useAiChats, useCreateChat, useChatMessages, useSendMessage, useAnalyzeText, useSaveCustomization } from "@/hooks/useAi";
+import { useAiStatus, useAiAgents, useAiChats, useCreateChat, useChatMessages, useSendMessage, useAnalyzeText, useSaveCustomization } from "@/hooks/useAi";
 
 interface AttachedFile {
   name: string;
@@ -59,6 +59,12 @@ function FileChip({ file, onRemove }: { file: AttachedFile; onRemove: () => void
   );
 }
 
+const MODELS = [
+  { value: "gemini", label: "Gemini" },
+  { value: "openai", label: "OpenAI" },
+  { value: "claude", label: "Claude" },
+];
+
 export default function AiAssistant() {
   const { data: agents } = useAiAgents();
   const { data: chats } = useAiChats();
@@ -69,7 +75,12 @@ export default function AiAssistant() {
 
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const [selectedAgent, setSelectedAgent] = useState<string>("");
-  const [selectedModel, setSelectedModel] = useState("gemini");
+  const { data: aiStatus } = useAiStatus();
+  // Com a chave da clínica, ou com um só provedor, não há o que escolher.
+  const models = MODELS.filter((m) => aiStatus?.providers.includes(m.value));
+  const canPickModel = aiStatus?.source !== "clinic" && models.length > 1;
+  const [pickedModel, setSelectedModel] = useState("");
+  const selectedModel = canPickModel ? pickedModel || models[0].value : undefined;
   const [inputMessage, setInputMessage] = useState("");
   const [analyzeInput, setAnalyzeInput] = useState("");
   const [analyzeType, setAnalyzeType] = useState("sessao");
@@ -162,17 +173,19 @@ export default function AiAssistant() {
           </h1>
           <p className="text-muted-foreground mt-1">Use agentes de IA para análises, suporte clínico e prompts especializados</p>
         </div>
-        <Select value={selectedModel} onValueChange={setSelectedModel}>
-          <SelectTrigger className="w-44">
-            <SelectValue placeholder="Modelo" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="gemini">🟢 Gemini</SelectItem>
-            <SelectItem value="openai">🟣 OpenAI</SelectItem>
-            <SelectItem value="claude">🟠 Claude</SelectItem>
-          </SelectContent>
-        </Select>
+        {canPickModel && (
+          <Select value={selectedModel} onValueChange={setSelectedModel}>
+            <SelectTrigger className="w-44" aria-label="Modelo"><SelectValue /></SelectTrigger>
+            <SelectContent>{models.map((m) => <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>)}</SelectContent>
+          </Select>
+        )}
       </div>
+
+      {aiStatus && !aiStatus.source && (
+        <p className="rounded-lg border bg-muted/40 p-3 text-sm">
+          A IA ainda não está ligada. O dono da clínica cadastra a chave da OpenAI em <strong>Clínica → Inteligência artificial</strong>.
+        </p>
+      )}
 
       <Tabs defaultValue="chat" className="space-y-4">
         <TabsList className="bg-muted">
@@ -424,17 +437,15 @@ export default function AiAssistant() {
                   Suas instruções serão adicionadas ao final do prompt base do agente.
                 </p>
               </div>
-              <div className="space-y-2">
-                <Label>Modelo Preferido</Label>
-                <Select value={customModel} onValueChange={setCustomModel}>
-                  <SelectTrigger><SelectValue placeholder="Usar padrão do agente" /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="gemini">🟢 Gemini</SelectItem>
-                    <SelectItem value="openai">🟣 OpenAI</SelectItem>
-                    <SelectItem value="claude">🟠 Claude</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
+              {canPickModel && (
+                <div className="space-y-2">
+                  <Label>Modelo preferido</Label>
+                  <Select value={customModel} onValueChange={setCustomModel}>
+                    <SelectTrigger><SelectValue placeholder="Usar padrão do agente" /></SelectTrigger>
+                    <SelectContent>{models.map((m) => <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>)}</SelectContent>
+                  </Select>
+                </div>
+              )}
               <Button onClick={handleSaveCustomization} disabled={!customAgentId} className="w-full">
                 Salvar Personalização
               </Button>

@@ -11,7 +11,7 @@ const tenant = require('../tenant');
  *
  * Retorna o patientId liberado ou null.
  */
-async function resolveAllowedPatientId(req, patientId) {
+async function resolveAllowedPatientId(req, patientId, capability = 'patient:read') {
   if (!patientId) return null;
   if (req.patientUser) {
     const own = req.patientUser.patientId;
@@ -19,8 +19,13 @@ async function resolveAllowedPatientId(req, patientId) {
   }
   if (!req.access || patientId === 'me') return null;
   if (!tenant.canSeeClinicalData(req.access)) return null;
-  const patient = await canAccessPatient(req.access, patientId, 'patient:read');
+  const patient = await canAccessPatient(req.access, patientId, capability);
   return patient ? patient.id : null;
+}
+
+/** Criar, editar e excluir: só quem cuida do paciente. Supervisor lê; paciente só marca a tarefa como feita. */
+async function resolveManagedPatientId(req, patientId) {
+  return req.patientUser ? null : resolveAllowedPatientId(req, patientId, 'patient:manage');
 }
 
 /**
@@ -47,4 +52,4 @@ function loadAccessOrPatient(loadAccess) {
   };
 }
 
-module.exports = { loadAccessOrPatient, resolveAllowedPatientId };
+module.exports = { loadAccessOrPatient, resolveAllowedPatientId, resolveManagedPatientId };

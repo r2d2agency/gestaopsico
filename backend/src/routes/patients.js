@@ -251,7 +251,9 @@ router.get('/:id', async (req, res) => {
       }
     });
     if (!patient) return res.status(404).json({ error: 'Paciente não encontrado' });
-    res.json(mapPatient(patient, req.access));
+    // Supervisor lê o paciente do supervisionado, mas não altera.
+    const canManage = Boolean(await assertPatientOwnership(req.access, patient.id, 'patient:manage'));
+    res.json({ ...mapPatient(patient, req.access), can_manage: canManage });
   } catch (err) {
     res.status(500).json({ error: 'Erro ao buscar paciente' });
   }

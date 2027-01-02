@@ -33,6 +33,10 @@ export function useDeleteAgent() {
   });
 }
 
+export function useAiStatus() {
+  return useQuery({ queryKey: ["ai", "status"], queryFn: () => aiApi.status(), staleTime: 60_000 });
+}
+
 export function useAiProviders() {
   return useQuery({ queryKey: ["ai", "providers"], queryFn: () => aiApi.listProviders() });
 }
@@ -40,7 +44,7 @@ export function useAiProviders() {
 export function useAddProvider() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: { provider: string; apiKey: string; isGlobal?: boolean }) => aiApi.addProvider(data),
+    mutationFn: (data: { provider: string; apiKey: string }) => aiApi.addProvider(data),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["ai", "providers"] }); toast({ title: "Provedor adicionado!" }); },
     onError: (err: Error) => toast({ title: "Erro", description: err.message, variant: "destructive" }),
   });

@@ -7,7 +7,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
 import { useAiProviders, useAddProvider, useRemoveProvider } from "@/hooks/useAi";
 
 const providers = [
@@ -21,11 +20,11 @@ export default function AdminAiProviders() {
   const addProvider = useAddProvider();
   const removeProvider = useRemoveProvider();
   const [isOpen, setIsOpen] = useState(false);
-  const [form, setForm] = useState({ provider: "gemini", apiKey: "", isGlobal: true });
+  const [form, setForm] = useState({ provider: "gemini", apiKey: "" });
 
   const handleAdd = async () => {
     await addProvider.mutateAsync(form);
-    setForm({ provider: "gemini", apiKey: "", isGlobal: true });
+    setForm({ provider: "gemini", apiKey: "" });
     setIsOpen(false);
   };
 
@@ -34,7 +33,7 @@ export default function AdminAiProviders() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-display font-bold text-foreground">Provedores de IA</h1>
-          <p className="text-muted-foreground">Gerencie as API keys dos provedores de IA</p>
+          <p className="text-muted-foreground">Chaves da plataforma, usadas pelas clínicas que não têm a própria</p>
         </div>
         <Dialog open={isOpen} onOpenChange={setIsOpen}>
           <DialogTrigger asChild>
@@ -58,10 +57,7 @@ export default function AdminAiProviders() {
                 <Label>API Key</Label>
                 <Input type="password" value={form.apiKey} onChange={e => setForm(f => ({ ...f, apiKey: e.target.value }))} placeholder="sk-..." />
               </div>
-              <div className="flex items-center gap-3">
-                <Switch checked={form.isGlobal} onCheckedChange={v => setForm(f => ({ ...f, isGlobal: v }))} />
-                <Label>Key Global (disponível para todos)</Label>
-              </div>
+              <p className="text-xs text-muted-foreground">Vale para as clínicas que não cadastraram a própria chave.</p>
               <Button onClick={handleAdd} disabled={!form.apiKey} className="w-full">Adicionar</Button>
             </div>
           </DialogContent>

@@ -17,9 +17,10 @@ import { motion } from "framer-motion";
 interface PatientTestsTabProps {
   patientId: string;
   patientName: string;
+  canManage: boolean;
 }
 
-export default function PatientTestsTab({ patientId, patientName }: PatientTestsTabProps) {
+export default function PatientTestsTab({ patientId, patientName, canManage }: PatientTestsTabProps) {
   const qc = useQueryClient();
   const [assignOpen, setAssignOpen] = useState(false);
   const [resultsOpen, setResultsOpen] = useState(false);
@@ -62,13 +63,16 @@ export default function PatientTestsTab({ patientId, patientName }: PatientTests
       qc.invalidateQueries({ queryKey: ["test-assignments-patient", patientId] });
       toast({ title: "Envio removido" });
     },
+    onError: (err: Error) => toast({ title: "Erro ao remover", description: err.message, variant: "destructive" }),
   });
 
   const resendMutation = useMutation({
     mutationFn: (id: string) => testsApi.resendAssignment(id),
     onSuccess: () => {
-      toast({ title: "Lembrete enviado!" });
+      qc.invalidateQueries({ queryKey: ["test-assignments-patient", patientId] });
+      toast({ title: "Teste reenviado" });
     },
+    onError: (err: Error) => toast({ title: "Erro ao reenviar", description: err.message, variant: "destructive" }),
   });
 
   const pending = useMemo(() => assignments.filter(a => a.status === "pending"), [assignments]);
@@ -85,12 +89,10 @@ export default function PatientTestsTab({ patientId, patientName }: PatientTests
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-lg font-display font-bold text-foreground">Gestão de Testes</h2>
-          <p className="text-xs text-muted-foreground">Envie e acompanhe os testes de {patientName}</p>
+          <h2 className="font-semibold text-foreground">Testes</h2>
+          <p className="text-xs text-muted-foreground">Testes que você enviou a {patientName}</p>
         </div>
-        <Button size="sm" onClick={() => setAssignOpen(true)} className="gradient-primary border-0">
-          <Send className="w-4 h-4 mr-2" /> Enviar Novo Teste
-        </Button>
+        {canManage && <Button size="sm" variant="outline" onClick={() => setAssignOpen(true)}><Send className="w-4 h-4" />Enviar teste</Button>}
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -114,10 +116,10 @@ export default function PatientTestsTab({ patientId, patientName }: PatientTests
                     <p className="text-[10px] text-muted-foreground">Enviado em {formatDate(a.assignedAt)}</p>
                   </div>
                   <div className="flex gap-1 shrink-0">
-                    <Button variant="ghost" size="icon" className="h-8 w-8 text-primary" onClick={() => resendMutation.mutate(a.id)}>
+                    <Button variant="ghost" size="icon" className="h-8 w-8 text-primary" aria-label="Reenviar teste" title="Reenviar teste" onClick={() => resendMutation.mutate(a.id)}>
                       <RefreshCw className="w-3.5 h-3.5" />
                     </Button>
-                    <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => deleteAssignmentMutation.mutate(a.id)}>
+                    <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" aria-label="Remover envio" title="Remover envio" onClick={() => { if (confirm("Remover este envio?")) deleteAssignmentMutation.mutate(a.id); }}>
                       <Trash2 className="w-3.5 h-3.5" />
                     </Button>
                   </div>
@@ -183,7 +185,7 @@ export default function PatientTestsTab({ patientId, patientName }: PatientTests
           </div>
           <div className="flex justify-end gap-3">
             <Button variant="outline" onClick={() => setAssignOpen(false)}>Cancelar</Button>
-            <Button onClick={() => assignMutation.mutate()} disabled={!selectedTemplate || assignMutation.isPending} className="gradient-primary border-0">
+            <Button onClick={() => assignMutation.mutate()} disabled={!selectedTemplate || assignMutation.isPending} className="">
               {assignMutation.isPending ? "Enviando..." : "Enviar Teste"}
             </Button>
           </div>

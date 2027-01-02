@@ -67,10 +67,17 @@ export const aiApi = {
 
   // Providers
   listProviders: () => apiRequest<AiProviderKey[]>("/ai/providers"),
-  addProvider: (data: { provider: string; apiKey: string; isGlobal?: boolean }) =>
+  addProvider: (data: { provider: string; apiKey: string }) =>
     apiRequest<AiProviderKey>("/ai/providers", { method: "POST", body: data }),
   removeProvider: (id: string) =>
     apiRequest<{ success: boolean }>(`/ai/providers/${id}`, { method: "DELETE" }),
+
+  /** De onde vem a IA desta pessoa: chave da clínica, pessoal ou da plataforma. */
+  status: () => apiRequest<{ source: "clinic" | "personal" | "global" | null; providers: string[] }>("/ai/status"),
+  getClinicKey: () =>
+    apiRequest<{ configured: boolean; preview: string | null; needsReentry: boolean; savedAt: string | null; platformAvailable: boolean }>("/org-settings/ai-key"),
+  saveClinicKey: (apiKey: string) => apiRequest<{ success: boolean }>("/org-settings/ai-key", { method: "PUT", body: { apiKey } }),
+  removeClinicKey: () => apiRequest<{ success: boolean }>("/org-settings/ai-key", { method: "DELETE" }),
 
   // Chats
   listChats: () => apiRequest<AiChat[]>("/ai/chats"),

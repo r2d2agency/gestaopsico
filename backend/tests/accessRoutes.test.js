@@ -64,6 +64,7 @@ const table = (model) => {
       const row = find(where); if (row) { Object.assign(row, update); return view(model, row, a); }
       const fresh = { id: `${model}-${seq += 1}`, ...create }; rows(model).push(fresh); return view(model, fresh, a);
     },
+    deleteMany: async ({ where }) => { const n = rows(model).length; db[model] = rows(model).filter((r) => !matches(model, r, where)); return { count: n - rows(model).length }; },
     delete: async ({ where }) => { db[model] = rows(model).filter((r) => !matches(model, r, where)); },
   };
 };
@@ -80,7 +81,7 @@ const app = express();
 app.use(express.json());
 const routes = {
   auth: 'auth', team: 'team', clinic: 'clinic', settings: 'settings', org: 'orgSettings', casais: 'couples', portal: 'patientPortal', ai: 'aiAgents',
-  tele: 'telehealth', tests: 'tests', admin: 'admin', eventos: 'events', recursos: 'resources', pacientes: 'patients', prontuarios: 'records', messages: 'messages', avisos: 'notifications',
+  tele: 'telehealth', tests: 'tests', admin: 'admin', eventos: 'events', recursos: 'resources', pacientes: 'patients', prontuarios: 'records', mood: 'mood', goals: 'goals', tasks: 'tasks', messages: 'messages', avisos: 'notifications',
 };
 for (const [path, file] of Object.entries(routes)) app.use(`/${path}`, require(`../src/routes/${file}`));
 const server = http.createServer(app);
@@ -417,4 +418,107 @@ test('iniciar a mesma consulta duas vezes volta para a sessão que espera', asyn
   assert.equal(await open(), first);
   db.telehealthSession[0].status = 'completed';
   assert.notEqual(await open(), first);
+});
+
+/** Simula os provedores: nenhuma chamada sai do teste. */
+async function withAi(reply, run) {
+  const real = global.fetch; const sent = [];
+  global.fetch = async (url, opts) => {
+    if (String(url).startsWith('http://127.0.0.1')) return real(url, opts);
+    sent.push({ url: String(url), auth: opts.headers.Authorization || opts.headers['x-goog-api-key'], body: opts.body && JSON.parse(opts.body) });
+    const { status = 200, body = {} } = reply(String(url));
+    return { ok: status < 400, status, json: async () => body };
+  };
+  try { return await run(sent); } finally { global.fetch = real; }
+}
+const KEY = 'sk-proj-clinicaA-1234567890abcd';
+const openAi = (url) => ({ body: url.endsWith('/models') ? {} : { choices: [{ message: { content: 'resposta' } }] } });
+
+test('chave da OpenAI é da clínica: só o dono cadastra, fica cifrada e a equipe usa', async () => {
+  db.aiProviderKey = [{ id: 'g', provider: 'gemini', apiKey: 'plataforma', isGlobal: true, userId: null, organizationId: null }];
+  await withAi(openAi, async (sent) => {
+    for (const id of ['psi', 'sec', 'fin', 'pacUser']) {
+      for (const method of ['GET', 'PUT', 'DELETE']) assert.equal((await call(id, method, '/org/ai-key', method === 'PUT' ? { apiKey: KEY } : undefined)).status, 403, id + method);
+    }
+    assert.equal((await call('dono', 'PUT', '/org/ai-key', { apiKey: 'qualquer coisa' })).status, 400);
+    assert.equal(sent.length, 0);
+
+    assert.equal((await call('dono', 'PUT', '/org/ai-key', { apiKey: ` ${KEY} ` })).status, 200);
+    assert.equal((await call('dono', 'PUT', '/org/ai-key', { apiKey: KEY })).status, 200); // troca, não acumula
+    const saved = db.aiProviderKey.filter((k) => k.organizationId === 'A');
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].apiKey.includes('clinicaA'), false);
+    const seen = (await call('dono', 'GET', '/org/ai-key')).body;
+    assert.equal(seen.preview, 'sk-...abcd');
+    assert.equal(JSON.stringify(seen).includes('clinicaA'), false);
+    assert.equal((await call('donoB', 'GET', '/org/ai-key')).body.configured, false);
+
+    sent.length = 0;
+    assert.equal((await call('psi', 'POST', '/ai/analyze', { text: 'oi', model: 'gemini' })).body.analysis, 'resposta');
+    assert.equal(sent[0].auth, `Bearer ${KEY}`);
+    assert.equal(sent[0].body.store, false);
+    assert.deepEqual((await call('psi', 'GET', '/ai/status')).body, { source: 'clinic', providers: ['openai'] });
+    await call('donoB', 'POST', '/ai/analyze', { text: 'oi' });
+    assert.equal(sent[1].auth, 'plataforma'); // a clínica B não usa a chave da A
+
+    assert.equal((await call('dono', 'DELETE', '/org/ai-key')).status, 200);
+    assert.equal((await call('psi', 'GET', '/ai/status')).body.source, 'global');
+    for (const id of ['dono', 'psi']) assert.equal((await call(id, 'GET', '/ai/providers')).status, 403);
+  });
+});
+
+test('chave recusada não é salva, e a falta de crédito aparece em português', async () => {
+  await withAi(() => ({ status: 401 }), async () => {
+    const res = await call('dono', 'PUT', '/org/ai-key', { apiKey: KEY });
+    assert.equal(res.status, 400);
+    assert.match(res.body.error, /recusou/);
+    assert.equal((db.aiProviderKey || []).length, 0);
+  });
+  assert.match((await call('psi', 'POST', '/ai/analyze', { text: 'oi' })).body.error, /ainda não está ligada/);
+  await withAi((url) => (url.endsWith('/models') ? {} : { status: 429, body: { error: { code: 'insufficient_quota' } } }), async () => {
+    await call('dono', 'PUT', '/org/ai-key', { apiKey: KEY });
+    const res = await call('psi', 'POST', '/ai/analyze', { text: 'oi' });
+    assert.match(res.body.error, /sem crédito/);
+  });
+});
+
+test('objetivos e tarefas: supervisor e paciente leem, só quem cuida altera', async () => {
+  const member = (id) => db.clinicMember.find((m) => m.userId === id);
+  member('psi2').isSupervisor = true; member('psi').supervisorId = 'psi2';
+  for (const path of ['goals', 'tasks']) {
+    const made = await call('psi', 'POST', `/${path}`, { patientId: 'p1', title: 'Caminhar' });
+    assert.equal(made.status, 201, path);
+    assert.equal((await call('psi', 'POST', `/${path}`, { patientId: 'p1', title: ' ' })).status, 400);
+    for (const id of ['psi2', 'pacUser', 'dono']) assert.equal((await call(id, 'GET', `/${path}?patientId=p1`)).body.length, 1, id);
+    for (const id of ['psi2', 'pacUser', 'sec', 'donoB']) {
+      assert.equal((await call(id, 'POST', `/${path}`, { patientId: 'p1', title: 'x' })).status, 404, id);
+      assert.equal((await call(id, 'PUT', `/${path}/${made.body.id}`, { title: 'x' })).status, 404, id);
+      assert.equal((await call(id, 'DELETE', `/${path}/${made.body.id}`)).status, 404, id);
+    }
+  }
+  const [task] = db.task;
+  assert.equal((await call('psi2', 'POST', `/tasks/${task.id}/check-in`)).status, 404);
+  assert.equal((await call('pacUser', 'POST', `/tasks/${task.id}/check-in`)).status, 200);
+  assert.equal((await call('psi', 'GET', '/pacientes/p1')).body.can_manage, true);
+  assert.equal((await call('psi2', 'GET', '/pacientes/p1')).body.can_manage, false);
+});
+
+test('IA organiza o prontuário sem trocar o que a pessoa escreveu', async () => {
+  db.aiProviderKey = [{ id: 'g', provider: 'openai', apiKey: 'plataforma', isGlobal: true, userId: null, organizationId: null }];
+  db.record = [{ id: 'r9', patientId: 'p1', professionalId: 'psi', organizationId: 'A', scope: 'clinic', date: new Date('2027-01-02'), content: 'dormiu mal', complaint: 'Insônia', evolution: '' }];
+  const content = JSON.stringify({ complaint: 'Outra coisa', evolution: 'Melhorou', themes: ['sono'] });
+  await withAi(() => ({ body: { choices: [{ message: { content } }] } }), async () => {
+    assert.equal((await call('dono', 'POST', '/prontuarios/r9/organize-ai')).status, 404); // só quem escreveu
+    const { record } = (await call('psi', 'POST', '/prontuarios/r9/organize-ai')).body;
+    assert.deepEqual([record.complaint, record.evolution, record.themes], ['Insônia', 'Melhorou', ['sono']]);
+  });
+  assert.deepEqual(Object.values((await call('psi', 'GET', '/prontuarios/resumo')).body).map((s) => s.count), [1]);
+  assert.deepEqual((await call('donoB', 'GET', '/prontuarios/resumo')).body, {});
+  assert.equal((await call('sec', 'GET', '/prontuarios/resumo')).status, 403);
+});
+
+test('humor do paciente: o psicólogo dele e o dono veem; os outros não', async () => {
+  db.moodEntry = [{ id: 'h1', patientId: 'p1', mood: 4, emotions: [], date: new Date() }];
+  for (const id of ['psi', 'dono']) assert.equal((await call(id, 'GET', '/mood/patient/p1')).body.entries.length, 1, id);
+  for (const id of ['psi2', 'sec', 'fin', 'donoB']) assert.notEqual((await call(id, 'GET', '/mood/patient/p1')).status, 200, id);
 });

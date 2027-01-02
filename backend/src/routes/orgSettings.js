@@ -3,6 +3,9 @@ const express = require('express');
 const { authMiddleware } = require('../middleware/auth');
 const { loadAccess, requireCapability } = require('../middleware/access');
 
+const { checkOpenAiKey, clinicKeyWhere, encryptKey, maskKey, sendAiError } = require('../services/aiService');
+const { logAudit } = require('../services/auditService');
+
 const router = express.Router();
 const prisma = require('../db');
 
@@ -38,6 +41,51 @@ router.get('/portal/:slug', async (req, res) => {
 });
 
 router.use(authMiddleware);
+
+// Chave da OpenAI da clínica. Só o dono mexe, e a chave nunca volta inteira.
+const ownerOnly = [loadAccess, requireCapability('clinic:manage'), (req, res, next) => (
+  req.access.organizationId ? next() : res.status(400).json({ error: 'Usuário sem clínica' }))];
+
+// GET /api/org-settings/ai-key
+router.get('/ai-key', ownerOnly, async (req, res) => {
+  try {
+    const key = await prisma.aiProviderKey.findFirst({ where: clinicKeyWhere(req.access.organizationId), orderBy: { createdAt: 'desc' } });
+    const preview = key && maskKey(key.apiKey);
+    const platform = await prisma.aiProviderKey.count({ where: { isGlobal: true } });
+    res.json({ configured: Boolean(preview), preview: preview || null, needsReentry: Boolean(key) && !preview, savedAt: key?.createdAt || null, platformAvailable: platform > 0 });
+  } catch (err) {
+    res.status(500).json({ error: 'Erro ao buscar a chave da clínica' });
+  }
+});
+
+// PUT /api/org-settings/ai-key - confere na OpenAI e troca a anterior
+router.put('/ai-key', ownerOnly, async (req, res) => {
+  try {
+    const { organizationId } = req.access;
+    const apiKey = String(req.body?.apiKey || '').trim();
+    if (!/^sk-[\w-]{16,300}$/.test(apiKey)) return res.status(400).json({ error: 'A chave da OpenAI começa com "sk-". Copie ela inteira, sem espaços.' });
+    await checkOpenAiKey(apiKey);
+    await prisma.$transaction(async (tx) => {
+      await tx.aiProviderKey.deleteMany({ where: clinicKeyWhere(organizationId) });
+      await tx.aiProviderKey.create({ data: { provider: 'openai', apiKey: encryptKey(apiKey), organizationId, isGlobal: false, userId: null } });
+    });
+    await logAudit(req, 'clinic.ai_key_saved', 'Organization', organizationId);
+    res.json({ success: true });
+  } catch (err) {
+    sendAiError(res, err, 'Erro ao salvar a chave');
+  }
+});
+
+// DELETE /api/org-settings/ai-key
+router.delete('/ai-key', ownerOnly, async (req, res) => {
+  try {
+    await prisma.aiProviderKey.deleteMany({ where: clinicKeyWhere(req.access.organizationId) });
+    await logAudit(req, 'clinic.ai_key_removed', 'Organization', req.access.organizationId);
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: 'Erro ao remover a chave' });
+  }
+});
 
 // GET /api/org-settings - get organization settings (white-label)
 router.get('/', async (req, res) => {

@@ -2,7 +2,7 @@ const express = require('express');
 
 const { authMiddleware } = require('../middleware/auth');
 const { loadAccess } = require('../middleware/access');
-const { loadAccessOrPatient, resolveAllowedPatientId } = require('../services/patientGuard');
+const { loadAccessOrPatient, resolveAllowedPatientId, resolveManagedPatientId } = require('../services/patientGuard');
 
 const router = express.Router();
 const prisma = require('../db');
@@ -11,10 +11,10 @@ router.use(authMiddleware);
 router.use(loadAccessOrPatient(loadAccess));
 
 /** Carrega o item só se o paciente dele for acessível para quem pede. */
-async function loadOwned(req) {
+async function loadOwned(req, resolve = resolveManagedPatientId) {
   const item = await prisma.task.findUnique({ where: { id: req.params.id }, select: { id: true, patientId: true } });
   if (!item) return null;
-  return (await resolveAllowedPatientId(req, item.patientId)) ? item : null;
+  return (await resolve(req, item.patientId)) ? item : null;
 }
 
 // GET /api/tasks?patientId=...
@@ -22,8 +22,6 @@ router.get('/', async (req, res) => {
   try {
     let { patientId } = req.query;
     if (!patientId) return res.status(400).json({ error: 'patientId is required' });
-
-    console.log(`[Tasks] Fetching for patientId: ${patientId}`);
 
     patientId = await resolveAllowedPatientId(req, patientId);
     if (!patientId) return res.status(404).json({ error: 'Paciente não encontrado' });
@@ -48,8 +46,9 @@ router.get('/', async (req, res) => {
 router.post('/', async (req, res) => {
   try {
     let { patientId, title, description, dueDate } = req.body;
-    
-    patientId = await resolveAllowedPatientId(req, patientId);
+
+    if (!title?.trim()) return res.status(400).json({ error: 'Informe o título' });
+    patientId = await resolveManagedPatientId(req, patientId);
     if (!patientId) return res.status(404).json({ error: 'Paciente não encontrado' });
 
     const task = await prisma.task.create({
@@ -95,7 +94,7 @@ router.put('/:id', async (req, res) => {
 // POST /api/tasks/:id/check-in
 router.post('/:id/check-in', async (req, res) => {
   try {
-    if (!(await loadOwned(req))) return res.status(404).json({ error: 'Não encontrado' });
+    if (!(await loadOwned(req, (r, id) => (r.patientUser ? resolveAllowedPatientId(r, id) : resolveManagedPatientId(r, id))))) return res.status(404).json({ error: 'Não encontrado' });
     const task = await prisma.task.update({
       where: { id: req.params.id },
       data: {

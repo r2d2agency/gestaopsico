@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/hooks/use-toast";
+import AiKeyCard from "@/components/AiKeyCard";
 import { orgSettingsApi, type OrgSettings } from "@/lib/portalApi";
 
 function HourSelect({ label, value, from, onChange }: { label: string; value: number; from: number; onChange: (value: number) => void }) {
@@ -67,7 +68,8 @@ export default function Clinica() {
   if (isLoading) return <Skeleton className="h-96 w-full rounded-xl" />;
 
   return (
-    <form onSubmit={submit} className="max-w-4xl space-y-6">
+    <div className="max-w-4xl space-y-6">
+    <form onSubmit={submit} className="space-y-6">
       <div>
         <h1 className="text-2xl font-display font-bold text-foreground">Clínica</h1>
         <p className="text-sm text-muted-foreground">Dados, horários e portal do paciente</p>
@@ -327,5 +329,7 @@ export default function Clinica() {
         {changed && <span className="text-sm text-muted-foreground">Há alterações não salvas</span>}
       </div>
     </form>
+    <AiKeyCard />
+    </div>
   );
 }

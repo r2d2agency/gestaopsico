@@ -175,7 +175,7 @@ export default function StructuredSessionContent({ data, compact = false }: { da
       <div className="flex items-center gap-2 mb-2">
         <Brain className="h-5 w-5 text-primary" />
         <h2 className="text-lg font-bold text-foreground">Prontuário Estruturado</h2>
-        <Badge variant="outline" className="ml-auto text-xs font-mono uppercase">IA Professional</Badge>
+        <Badge variant="outline" className="ml-auto text-xs font-mono uppercase">Gerado por IA</Badge>
       </div>
 
       {/* # SUBJETIVO */}
@@ -258,7 +258,7 @@ export default function StructuredSessionContent({ data, compact = false }: { da
             <SectionHeader icon={<FileText className="h-4 w-4 text-primary" />} title="Resumo Profissional" />
           </div>
           <CardContent className="p-4">
-            <p className="text-sm text-foreground leading-relaxed italic">{sc.resumo_professional || sc.resumo}</p>
+            <p className="text-sm text-foreground leading-relaxed italic">{sc.resumo_profissional || sc.resumo}</p>
           </CardContent>
         </Card>
       )}

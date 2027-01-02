@@ -243,6 +243,9 @@ export interface Patient {
   defense_mechanisms?: string;
   dominant_themes?: string;
   professional_id?: string;
+  professional?: { id: string; name: string };
+  /** Só em GET /pacientes/:id: falso para o supervisor, que apenas lê. */
+  can_manage?: boolean;
   professionalId?: string;
 }
 

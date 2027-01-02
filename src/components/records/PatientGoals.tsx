@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { goalsApi, Goal } from "@/lib/goalsApi";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
@@ -12,15 +12,15 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, Dialog
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Plus, Edit, Trash2, CheckCircle2, Target, Calendar, Loader2 } from "lucide-react";
 import { format } from "date-fns";
-import { ptBR } from "date-fns/locale";
 import { toast } from "sonner";
+import { dayOf } from "@/components/financeiro/shared";
 
 interface PatientGoalsProps {
   patientId: string;
-  patientName: string;
+  canManage: boolean;
 }
 
-export default function PatientGoals({ patientId, patientName }: PatientGoalsProps) {
+export default function PatientGoals({ patientId, canManage }: PatientGoalsProps) {
   const queryClient = useQueryClient();
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingGoal, setEditingGoal] = useState<Goal | null>(null);
@@ -45,6 +45,7 @@ export default function PatientGoals({ patientId, patientName }: PatientGoalsPro
       setIsDialogOpen(false);
       resetForm();
     },
+    onError: (err: Error) => toast.error(err.message),
   });
 
   const updateMutation = useMutation({
@@ -55,6 +56,7 @@ export default function PatientGoals({ patientId, patientName }: PatientGoalsPro
       setIsDialogOpen(false);
       resetForm();
     },
+    onError: (err: Error) => toast.error(err.message),
   });
 
   const deleteMutation = useMutation({
@@ -63,6 +65,7 @@ export default function PatientGoals({ patientId, patientName }: PatientGoalsPro
       queryClient.invalidateQueries({ queryKey: ["goals", patientId] });
       toast.success("Objetivo excluído");
     },
+    onError: (err: Error) => toast.error(err.message),
   });
 
   const resetForm = () => {
@@ -108,17 +111,17 @@ export default function PatientGoals({ patientId, patientName }: PatientGoalsPro
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-lg font-semibold flex items-center gap-2">
-            <Target className="w-5 h-5 text-primary" /> Objetivos Terapêuticos
+          <h2 className="font-semibold">
+            Objetivos
           </h2>
-          <p className="text-sm text-muted-foreground">Acompanhe o progresso do tratamento de {patientName}</p>
+          <p className="text-sm text-muted-foreground">O que se busca com o tratamento, e quanto já se andou</p>
         </div>
         <Dialog open={isDialogOpen} onOpenChange={(open) => { setIsDialogOpen(open); if (!open) resetForm(); }}>
-          <DialogTrigger asChild>
-            <Button className="gradient-primary border-0 shadow-sm">
-              <Plus className="w-4 h-4 mr-2" /> Novo Objetivo
-            </Button>
-          </DialogTrigger>
+          {canManage && (
+            <DialogTrigger asChild>
+              <Button size="sm" variant="outline"><Plus className="w-4 h-4" />Novo objetivo</Button>
+            </DialogTrigger>
+          )}
           <DialogContent>
             <DialogHeader>
               <DialogTitle>{editingGoal ? "Editar Objetivo" : "Novo Objetivo Terapêutico"}</DialogTitle>
@@ -146,7 +149,7 @@ export default function PatientGoals({ patientId, patientName }: PatientGoalsPro
                 </div>
                 <div className="space-y-2">
                   <Label>Progresso ({form.progress}%)</Label>
-                  <Input type="number" min="0" max="100" value={form.progress} onChange={(e) => setForm({ ...form, progress: parseInt(e.target.value) || 0 })} />
+                  <Input type="number" min="0" max="100" value={form.progress} onChange={(e) => setForm({ ...form, progress: Math.min(100, Math.max(0, parseInt(e.target.value) || 0)) })} />
                 </div>
               </div>
               <div className="space-y-2">
@@ -167,13 +170,7 @@ export default function PatientGoals({ patientId, patientName }: PatientGoalsPro
       {isLoading ? (
         <div className="flex justify-center py-12"><Loader2 className="w-8 h-8 animate-spin text-primary" /></div>
       ) : goals.length === 0 ? (
-        <Card className="border-dashed">
-          <CardContent className="flex flex-col items-center justify-center py-12 text-center">
-            <Target className="w-12 h-12 text-muted-foreground mb-4 opacity-20" />
-            <p className="text-muted-foreground">Nenhum objetivo definido para este paciente.</p>
-            <Button variant="link" onClick={() => setIsDialogOpen(true)}>Clique para adicionar o primeiro</Button>
-          </CardContent>
-        </Card>
+        <p className="rounded-xl border bg-card px-5 py-8 text-center text-sm text-muted-foreground">Nenhum objetivo definido.</p>
       ) : (
         <div className="grid gap-4">
           {goals.map((goal) => (
@@ -197,20 +194,20 @@ export default function PatientGoals({ patientId, patientName }: PatientGoalsPro
                       {goal.targetDate && (
                         <div className="flex items-center gap-1">
                           <Target className="w-3 h-3" />
-                          Alvo: {format(new Date(goal.targetDate), "dd/MM/yy")}
+                          Alvo: {dayOf(goal.targetDate)}
                         </div>
                       )}
                     </div>
                   </div>
-                  <div className="flex gap-1">
-                    <Button size="icon" variant="ghost" onClick={() => handleToggleComplete(goal)} title={goal.status === 'completed' ? 'Reabrir' : 'Concluir'}>
+                  {canManage && <div className="flex gap-1">
+                    <Button size="icon" variant="ghost" onClick={() => handleToggleComplete(goal)} aria-label={goal.status === 'completed' ? 'Reabrir' : 'Concluir'} title={goal.status === 'completed' ? 'Reabrir' : 'Concluir'}>
                       <CheckCircle2 className={`w-5 h-5 ${goal.status === 'completed' ? 'text-success' : 'text-muted-foreground'}`} />
                     </Button>
-                    <Button size="icon" variant="ghost" onClick={() => handleEdit(goal)}><Edit className="w-4 h-4" /></Button>
-                    <Button size="icon" variant="ghost" className="text-destructive" onClick={() => { if (confirm("Excluir objetivo?")) deleteMutation.mutate(goal.id); }}>
+                    <Button size="icon" variant="ghost" aria-label="Editar objetivo" onClick={() => handleEdit(goal)}><Edit className="w-4 h-4" /></Button>
+                    <Button size="icon" variant="ghost" className="text-destructive" aria-label="Excluir objetivo" onClick={() => { if (confirm("Excluir objetivo?")) deleteMutation.mutate(goal.id); }}>
                       <Trash2 className="w-4 h-4" />
                     </Button>
-                  </div>
+                  </div>}
                 </div>
 
                 <div className="mt-4 space-y-2">

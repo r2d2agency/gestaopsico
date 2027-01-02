@@ -1,6 +1,7 @@
 const express = require('express');
 const { authMiddleware } = require('../middleware/auth');
 const { loadAccess, requireCapability } = require('../middleware/access');
+const { AiError, callAi, parseAiJson, requireAiKey, sendAiError } = require('../services/aiService');
 const router = express.Router();
 const prisma = require('../db');
 
@@ -73,21 +74,7 @@ router.post('/generate', async (req, res) => {
     const { prompt, category, type } = req.body;
     if (!prompt) return res.status(400).json({ error: 'Prompt é obrigatório' });
 
-    // Determinar modelo e key (preferencialmente Gemini)
-    const providerKey = await prisma.aiProviderKey.findFirst({
-      where: {
-        provider: 'gemini',
-        OR: [
-          { userId: req.userId },
-          { isGlobal: true },
-        ],
-      },
-      orderBy: { isGlobal: 'asc' },
-    });
-
-    if (!providerKey) {
-      return res.status(400).json({ error: 'Nenhuma API key de IA configurada para gerar conteúdo.' });
-    }
+    const providerKey = await requireAiKey(req.userId);
 
     const systemPrompt = `Você é um psicólogo clínico experiente especializado em criar recursos terapêuticos. 
 Sua tarefa é gerar um material de apoio (recurso terapêutico) baseado na solicitação do usuário.
@@ -104,20 +91,8 @@ Solicitação: ${prompt}
 Categoria sugerida: ${category || 'Geral'}
 Tipo: ${type || 'Template'}`;
 
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${providerKey.apiKey}`;
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: systemPrompt }] }],
-        generationConfig: { responseMimeType: "application/json" }
-      })
-    });
-
-    const data = await response.json();
-    if (!response.ok) throw new Error(`IA Error: ${JSON.stringify(data)}`);
-
-    const aiResult = JSON.parse(data.candidates[0].content.parts[0].text);
+    const aiResult = parseAiJson(await callAi(providerKey, [{ role: 'user', content: systemPrompt }], { json: true }));
+    if (!aiResult?.title) throw new AiError('A IA não devolveu o recurso completo. Tente de novo.');
 
     // Criar o recurso no banco de dados automaticamente
     let resource;
@@ -147,8 +122,7 @@ Tipo: ${type || 'Template'}`;
 
     res.status(201).json(resource);
   } catch (err) {
-    console.error('Error generating resource:', err);
-    res.status(500).json({ error: 'Erro ao gerar recurso com IA' });
+    sendAiError(res, err, 'Erro ao gerar recurso com IA');
   }
 });
 

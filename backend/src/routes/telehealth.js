@@ -13,6 +13,7 @@ const { promisify } = require('util');
 const router = express.Router();
 const prisma = require('../db');
 const { ensureReceivableForAppointment } = require('../services/billingService');
+const { AiError, TRANSCRIPTION_MODEL, callAi, parseAiJson, requireTranscriptionKey } = require('../services/aiService');
 const execFileAsync = promisify(execFile);
 
 router.use(authMiddleware);
@@ -28,8 +29,8 @@ async function invalidRef(context, { patientId, coupleId, appointmentId }) {
 
 const AUDIO_DIR = path.join(__dirname, '../../tmp/telehealth-audio');
 if (!fs.existsSync(AUDIO_DIR)) fs.mkdirSync(AUDIO_DIR, { recursive: true });
-const WHISPER_SAFE_LIMIT_BYTES = 24 * 1024 * 1024; // Whisper accepts up to 25MB
-const WHISPER_INITIAL_SEGMENT_SECONDS = 600;
+const AUDIO_SAFE_LIMIT_BYTES = 24 * 1024 * 1024; // a OpenAI aceita até 25 MB
+const INITIAL_SEGMENT_SECONDS = 600;
 
 // Helper: create audit log
 async function auditLog(sessionId, action, details) {
@@ -38,31 +39,20 @@ async function auditLog(sessionId, action, details) {
   });
 }
 
-// Helper: find AI key for transcription
-async function findAiKey(userId) {
-  const keys = await prisma.aiProviderKey.findMany({
-    where: { OR: [{ userId }, { isGlobal: true }] },
-    orderBy: { createdAt: 'desc' }
-  });
-  return keys.find(k => k.provider === 'openai') || keys[0];
-}
-
-// Helper: call OpenAI Whisper for transcription
 function cleanupTempDir(dirPath) {
   try {
     fs.rmSync(dirPath, { recursive: true, force: true });
   } catch {}
 }
 
-async function whisperTranscribeOnce(filePath, apiKey) {
+async function transcribeOnce(filePath, apiKey) {
   const FormData = (await import('form-data')).default;
   const fetch = (await import('node-fetch')).default;
   
   const form = new FormData();
   form.append('file', fs.createReadStream(filePath));
-  form.append('model', 'whisper-1');
-  form.append('language', 'pt');
-  form.append('response_format', 'text');
+  form.append('model', TRANSCRIPTION_MODEL);
+  form.append('languages[]', 'pt');
   
   const resp = await fetch('https://api.openai.com/v1/audio/transcriptions', {
     method: 'POST',
@@ -71,13 +61,16 @@ async function whisperTranscribeOnce(filePath, apiKey) {
   });
   
   if (!resp.ok) {
-    const err = await resp.text();
-    throw new Error(`Whisper API error: ${resp.status} - ${err}`);
+    console.error(`[ia] transcrição respondeu ${resp.status}: ${(await resp.text()).slice(0, 300)}`);
+    if (resp.status === 413) throw new AiError('Áudio acima do limite da transcrição.', 413);
+    if (resp.status === 401) throw new AiError('A chave da OpenAI foi recusada. Confira em Clínica → Inteligência artificial.');
+    if (resp.status === 429) throw new AiError('A conta na OpenAI está sem crédito ou com pedidos demais. Confira em platform.openai.com e tente de novo.');
+    throw new AiError('A OpenAI não conseguiu transcrever o áudio agora. Tente de novo em instantes.');
   }
-  return resp.text();
+  return (await resp.json()).text || '';
 }
 
-async function splitAudioIntoChunks(filePath, segmentSeconds = WHISPER_INITIAL_SEGMENT_SECONDS) {
+async function splitAudioIntoChunks(filePath, segmentSeconds = INITIAL_SEGMENT_SECONDS) {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'telehealth-chunks-'));
   const outputPattern = path.join(tempDir, 'chunk-%03d.webm');
 
@@ -118,7 +111,7 @@ async function splitAudioIntoChunks(filePath, segmentSeconds = WHISPER_INITIAL_S
     throw new Error('Falha ao dividir o áudio em partes para transcrição.');
   }
 
-  const hasOversizedChunks = chunks.some(chunkPath => fs.statSync(chunkPath).size > WHISPER_SAFE_LIMIT_BYTES);
+  const hasOversizedChunks = chunks.some(chunkPath => fs.statSync(chunkPath).size > AUDIO_SAFE_LIMIT_BYTES);
   if (hasOversizedChunks && segmentSeconds > 60) {
     cleanupTempDir(tempDir);
     return splitAudioIntoChunks(filePath, Math.max(60, Math.floor(segmentSeconds / 2)));
@@ -143,7 +136,7 @@ async function transcribeLargeAudio(filePath, apiKey) {
   try {
     const parts = [];
     for (let i = 0; i < chunks.length; i += 1) {
-      const chunkText = await whisperTranscribeOnce(chunks[i], apiKey);
+      const chunkText = await transcribeOnce(chunks[i], apiKey);
       parts.push(chunkText.trim());
     }
     return parts.filter(Boolean).join('\n\n');
@@ -154,14 +147,14 @@ async function transcribeLargeAudio(filePath, apiKey) {
 
 async function transcribeAudio(filePath, apiKey) {
   const fileSize = fs.statSync(filePath).size;
-  if (fileSize > WHISPER_SAFE_LIMIT_BYTES) {
+  if (fileSize > AUDIO_SAFE_LIMIT_BYTES) {
     return transcribeLargeAudio(filePath, apiKey);
   }
 
   try {
-    return await whisperTranscribeOnce(filePath, apiKey);
+    return await transcribeOnce(filePath, apiKey);
   } catch (err) {
-    if (String(err.message || '').includes('Whisper API error: 413')) {
+    if (err.status === 413) {
       return transcribeLargeAudio(filePath, apiKey);
     }
     throw err;
@@ -169,9 +162,7 @@ async function transcribeAudio(filePath, apiKey) {
 }
 
 // Helper: organize transcription with AI
-async function organizeWithAi(transcription, provider, apiKey) {
-  const fetch = (await import('node-fetch')).default;
-  
+async function organizeWithAi(transcription, key) {
   const systemPrompt = `Você é uma assistente clínica especializada em Terapia Cognitivo-Comportamental (TCC), treinada para produzir evoluções clínicas detalhadas, organizadas e humanizadas a partir de transcrições de sessão.
 
 Seu estilo deve ser:
@@ -276,42 +267,8 @@ Retorne o resultado EXATAMENTE no seguinte formato JSON para que eu possa proces
   "markdown_evolution": "O CONTEÚDO COMPLETO DA EVOLUÇÃO EM MARKDOWN seguindo exatamente as seções solicitadas (# Subjetivo, # Objetivo, # Avaliação, # Planos)"
 }`;
 
-  let url, headers, body;
-  if (provider === 'openai') {
-    url = 'https://api.openai.com/v1/chat/completions';
-    headers = { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' };
-    body = JSON.stringify({
-      model: 'gpt-4o',
-      messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: transcription }],
-      response_format: { type: 'json_object' }
-    });
-  } else if (provider === 'anthropic') {
-    url = 'https://api.anthropic.com/v1/messages';
-    headers = { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'Content-Type': 'application/json' };
-    body = JSON.stringify({
-      model: 'claude-sonnet-4-20250514',
-      max_tokens: 8192,
-      system: systemPrompt,
-      messages: [{ role: 'user', content: transcription }]
-    });
-  } else {
-    url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`;
-    headers = { 'Content-Type': 'application/json' };
-    body = JSON.stringify({
-      contents: [{ parts: [{ text: `${systemPrompt}\n\nTranscrição:\n${transcription}` }] }],
-      generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 8192 }
-    });
-  }
-
-  const resp = await fetch(url, { method: 'POST', headers, body });
-  const data = await resp.json();
-  
-  let content;
-  if (provider === 'openai') content = data.choices?.[0]?.message?.content;
-  else if (provider === 'anthropic') content = data.content?.[0]?.text;
-  else content = data.candidates?.[0]?.content?.parts?.[0]?.text;
-  
-  try { return JSON.parse(content); } catch { return { resumo: content }; }
+  const content = await callAi(key, [{ role: 'system', content: systemPrompt }, { role: 'user', content: transcription }], { json: true, maxTokens: 16000 });
+  return parseAiJson(content) || { resumo_profissional: content };
 }
 
 // LIST sessions
@@ -569,8 +526,7 @@ async function processTranscription(sessionId, userId, notes = {}) {
     if (!session?.audioFileName) throw new Error('Arquivo de áudio não encontrado');
 
     const filePath = path.join(AUDIO_DIR, session.audioFileName);
-    const aiKey = await findAiKey(userId);
-    if (!aiKey) throw new Error('Chave de IA não configurada. Configure uma chave OpenAI para transcrição.');
+    const aiKey = await requireTranscriptionKey(userId);
 
     // Transcribe
     const transcription = await transcribeAudio(filePath, aiKey.apiKey);
@@ -587,7 +543,7 @@ async function processTranscription(sessionId, userId, notes = {}) {
       let enrichedTranscription = transcription;
       if (notes.motivo) enrichedTranscription = `[Motivo da consulta informado pelo profissional: ${notes.motivo}]\n\n${enrichedTranscription}`;
       if (notes.anotacoes) enrichedTranscription = `${enrichedTranscription}\n\n[Anotações do profissional durante a sessão: ${notes.anotacoes}]`;
-      structured = await organizeWithAi(enrichedTranscription, aiKey.provider, aiKey.apiKey);
+      structured = await organizeWithAi(enrichedTranscription, aiKey);
     } catch (e) {
       console.error('AI organization error:', e);
     }
@@ -609,14 +565,19 @@ async function processTranscription(sessionId, userId, notes = {}) {
       const complaintRaw = structured?.subjetivo?.queixa_principal || structured?.motivo_sessao;
       const complaintStr = Array.isArray(complaintRaw) ? complaintRaw.join('; ') : (complaintRaw || notes.motivo || null);
 
+      // Sem a clínica, o prontuário não aparece para ninguém.
+      const { organizationId } = await prisma.user.findUnique({ where: { id: userId }, select: { organizationId: true } });
       const record = await prisma.record.create({
       data: {
         professionalId: userId,
+        organizationId,
+        scope: organizationId ? 'clinic' : 'private',
         patientId: session.patientId,
         coupleId: session.coupleId,
         appointmentId: session.appointmentId,
         type: session.coupleId ? 'couple' : 'individual',
-        date: session.startedAt || new Date(),
+        // O dia da sessão é o do Brasil: à noite, em UTC, já seria amanhã.
+        date: new Date(new Date(session.startedAt || Date.now()).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' })),
         content: notes.anotacoes ? `${transcription}\n\n---\nAnotações do profissional:\n${notes.anotacoes}` : transcription,
         aiContent: structured ? JSON.stringify(structured) : null,
         complaint: complaintStr,
@@ -656,7 +617,7 @@ async function processTranscription(sessionId, userId, notes = {}) {
     }
   } catch (err) {
     const rawError = err?.message || 'Erro desconhecido no processamento';
-    const processingError = rawError.includes('Whisper API error: 413')
+    const processingError = err?.status === 413
       ? 'Áudio acima do limite da transcrição. O sistema tentou fracionar automaticamente, mas não conseguiu concluir.'
       : rawError;
 

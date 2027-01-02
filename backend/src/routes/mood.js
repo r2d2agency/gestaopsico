@@ -2,6 +2,10 @@ const express = require('express');
 
 const { authMiddleware } = require('../middleware/auth');
 
+const { loadAccess } = require('../middleware/access');
+const { resolveAllowedPatientId } = require('../services/patientGuard');
+const { callAi, requireAiKey, sendAiError } = require('../services/aiService');
+
 const router = express.Router();
 const prisma = require('../db');
 
@@ -60,13 +64,10 @@ router.get('/my', async (req, res) => {
 });
 
 // GET /api/mood/patient/:patientId - professional view
-router.get('/patient/:patientId', async (req, res) => {
+router.get('/patient/:patientId', loadAccess, async (req, res) => {
   try {
-    // Verify professional has access to this patient
-    const patient = await prisma.patient.findFirst({
-      where: { id: req.params.patientId, professionalId: req.userId }
-    });
-    if (!patient) return res.status(404).json({ error: 'Paciente não encontrado' });
+    // Psicólogo do paciente, supervisor e dono; secretária e financeiro não.
+    if (!(await resolveAllowedPatientId(req, req.params.patientId))) return res.status(404).json({ error: 'Paciente não encontrado' });
 
     const { days = 90 } = req.query;
     const since = new Date();
@@ -101,11 +102,10 @@ router.get('/patient/:patientId', async (req, res) => {
 });
 
 // POST /api/mood/patient/:patientId/ai-analysis - AI mood analysis for professional
-router.post('/patient/:patientId/ai-analysis', async (req, res) => {
+router.post('/patient/:patientId/ai-analysis', loadAccess, async (req, res) => {
   try {
-    const patient = await prisma.patient.findFirst({
-      where: { id: req.params.patientId, professionalId: req.userId }
-    });
+    const allowedId = await resolveAllowedPatientId(req, req.params.patientId);
+    const patient = allowedId && await prisma.patient.findUnique({ where: { id: allowedId }, select: { name: true } });
     if (!patient) return res.status(404).json({ error: 'Paciente não encontrado' });
 
     const entries = await prisma.moodEntry.findMany({
@@ -117,8 +117,7 @@ router.post('/patient/:patientId/ai-analysis', async (req, res) => {
       return res.status(400).json({ error: 'São necessários pelo menos 3 registros de humor para análise' });
     }
 
-    const aiKey = await findAiKey(req.userId);
-    if (!aiKey) return res.status(400).json({ error: 'Nenhuma chave de IA configurada. Configure em Configurações > IA.' });
+    const aiKey = await requireAiKey(req.userId);
 
     const moodLabels = ['Muito mal', 'Mal', 'Neutro', 'Bem', 'Muito bem'];
     const summary = entries.map(e => {
@@ -144,7 +143,7 @@ router.post('/patient/:patientId/ai-analysis', async (req, res) => {
       }
     ];
 
-    const result = await callAiProvider(aiKey.provider, aiKey.apiKey, messages, aiKey.model);
+    const result = await callAi(aiKey, messages);
 
     res.json({
       success: true,
@@ -157,8 +156,7 @@ router.post('/patient/:patientId/ai-analysis', async (req, res) => {
       disclaimer: 'Esta análise é gerada por IA como apoio clínico. Não constitui diagnóstico. O psicólogo deve revisar e interpretar os dados.'
     });
   } catch (err) {
-    console.error('Mood AI analysis error:', err);
-    res.status(500).json({ error: 'Erro ao gerar análise de humor', details: err.message });
+    sendAiError(res, err, 'Erro ao gerar análise de humor');
   }
 });
 
@@ -172,55 +170,6 @@ function calculateStreak(entries) {
     else break;
   }
   return streak;
-}
-
-// Helper: Find AI key (user > org > global)
-async function findAiKey(userId) {
-  const keys = await prisma.aiProviderKey.findMany({
-    where: { OR: [{ userId }, { isGlobal: true }] },
-    orderBy: { createdAt: 'desc' }
-  });
-  const userKey = keys.find(k => k.userId === userId);
-  const globalKey = keys.find(k => k.isGlobal);
-  const key = userKey || globalKey;
-  if (!key) return null;
-  const modelMap = { openai: 'gpt-4o', claude: 'claude-sonnet-4-20250514', gemini: 'gemini-2.0-flash' };
-  return { provider: key.provider, apiKey: key.apiKey, model: modelMap[key.provider] || key.provider };
-}
-
-// AI provider call helper
-async function callAiProvider(provider, apiKey, messages, model) {
-  let url, body, headers;
-  if (provider === 'openai') {
-    url = 'https://api.openai.com/v1/chat/completions';
-    headers = { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' };
-    body = { model: model || 'gpt-4o', messages, max_tokens: 3000 };
-  } else if (provider === 'claude') {
-    url = 'https://api.anthropic.com/v1/messages';
-    headers = { 'x-api-key': apiKey, 'Content-Type': 'application/json', 'anthropic-version': '2023-06-01' };
-    const system = messages.find(m => m.role === 'system')?.content || '';
-    const msgs = messages.filter(m => m.role !== 'system');
-    body = { model: model || 'claude-sonnet-4-20250514', max_tokens: 3000, system, messages: msgs };
-  } else {
-    url = `https://generativelanguage.googleapis.com/v1beta/models/${model || 'gemini-2.0-flash'}:generateContent?key=${apiKey}`;
-    headers = { 'Content-Type': 'application/json' };
-    const systemPart = messages.find(m => m.role === 'system')?.content || '';
-    const parts = messages.filter(m => m.role !== 'system').map(m => ({
-      role: m.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: m.content }],
-    }));
-    body = {
-      systemInstruction: { parts: [{ text: systemPart }] },
-      contents: parts,
-      generationConfig: { maxOutputTokens: 3000 },
-    };
-  }
-  const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
-  const data = await response.json();
-  if (!response.ok) throw new Error(`${provider} API error: ${JSON.stringify(data)}`);
-  if (provider === 'openai') return data.choices[0].message.content;
-  if (provider === 'claude') return data.content[0].text;
-  return data.candidates?.[0]?.content?.parts?.[0]?.text || 'Sem resposta';
 }
 
 module.exports = router;
