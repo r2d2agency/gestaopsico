@@ -3,6 +3,7 @@ const bcrypt = require('bcryptjs');
 const { authMiddleware } = require('../middleware/auth');
 const { loadAccess, requireAnyCapability } = require('../middleware/access');
 const { logAudit } = require('../services/auditService');
+const { CAPABILITIES, hasCapability, normalizeRole } = require('../permissions');
 const { MembershipError, normalizeMemberInput, setMembership } = require('../services/membershipService');
 
 const router = express.Router();
@@ -16,13 +17,39 @@ router.use(requireAnyCapability('team:manage', 'clinic:manage'));
 /** Login de paciente (portal) e superadmin não fazem parte da equipe. */
 const staffWhere = (organizationId) => ({ organizationId, role: { notIn: ['patient', 'superadmin'] } });
 
+/** Funções avulsas antigas que dão algo além do papel. Não são mais oferecidas, só retiradas. */
+const extraPermissions = (member, role) => (member?.permissions || [])
+  .filter((item) => CAPABILITIES[item] && !hasCapability(role, item));
+
+/** Contas antigas podem não ter vínculo com a clínica; sem ele não dá para definir supervisor e agendas. */
+async function createMissingMemberships(organizationId, actorId) {
+  const missing = await prisma.user.findMany({
+    where: { ...staffWhere(organizationId), clinicMemberships: { none: { organizationId } } },
+    select: { id: true, role: true, status: true },
+  });
+  if (!missing.length) return;
+  await prisma.clinicMember.createMany({
+    data: missing.map((user) => ({
+      organizationId,
+      userId: user.id,
+      role: normalizeRole(user.role),
+      isSupervisor: user.role === 'supervisor',
+      status: user.status === 'active' ? 'active' : 'suspended',
+      createdBy: actorId,
+    })),
+    skipDuplicates: true,
+  });
+}
+
 // GET /api/team - list users in the same organization
 router.get('/', async (req, res) => {
   try {
-    if (!req.userOrgId) return res.json({ data: [], total: 0 });
+    if (!req.userOrgId) return res.json({ data: [], total: 0, maxUsers: null });
     const where = staffWhere(req.userOrgId);
 
-    const [data, total] = await Promise.all([
+    await createMissingMemberships(req.userOrgId, req.access.userId);
+
+    const [data, total, org] = await Promise.all([
       prisma.user.findMany({
         where,
         select: {
@@ -31,28 +58,31 @@ router.get('/', async (req, res) => {
           _count: { select: { patients: true, appointments: true } },
           clinicMemberships: {
             where: { organizationId: req.userOrgId },
-            select: { id: true, role: true, status: true, isSupervisor: true, supervisorId: true, visibleAgendaIds: true },
+            select: { id: true, role: true, status: true, isSupervisor: true, supervisorId: true, visibleAgendaIds: true, permissions: true },
           },
         },
-        orderBy: { createdAt: 'desc' }
+        orderBy: { name: 'asc' }
       }),
-      prisma.user.count({ where })
+      prisma.user.count({ where }),
+      prisma.organization.findUnique({ where: { id: req.userOrgId }, select: { maxUsers: true } }),
     ]);
     res.json({
       data: data.map(({ clinicMemberships, ...user }) => {
         const member = clinicMemberships[0] || null;
+        const role = normalizeRole(member?.role || user.role);
         return {
           ...user,
+          role,
           // Vínculo suspenso também impede a entrada: mostra um estado só.
           status: member && member.status !== 'active' ? 'inactive' : user.status,
-          memberId: member?.id || null,
-          memberStatus: member?.status || null,
           isSupervisor: Boolean(member?.isSupervisor),
           supervisorId: member?.supervisorId || null,
           visibleAgendaIds: member?.visibleAgendaIds || [],
+          extraPermissions: extraPermissions(member, role),
         };
       }),
       total,
+      maxUsers: org?.maxUsers ?? null,
     });
   } catch (err) {
     res.status(500).json({ error: 'Erro ao listar equipe', details: err.message });
@@ -72,6 +102,9 @@ router.post('/', async (req, res) => {
 
     if (!name || !email || !password) {
       return res.status(400).json({ error: 'Nome, email e senha são obrigatórios' });
+    }
+    if (String(password).length < 6) {
+      return res.status(400).json({ error: 'A senha deve ter ao menos 6 caracteres' });
     }
 
     let normalized;
@@ -109,6 +142,7 @@ router.post('/', async (req, res) => {
         role: normalized.role,
         isSupervisor: normalized.isSupervisor,
         supervisorId: req.body?.supervisorId || req.body?.supervisor_id || null,
+        visibleAgendaIds: req.body?.visibleAgendaIds,
         actorId: req.access.userId,
       }, tx);
       return created;
@@ -174,6 +208,21 @@ router.patch('/:id/role', async (req, res) => {
   } catch (err) {
     if (err instanceof MembershipError) return res.status(err.status).json({ error: err.message });
     res.status(500).json({ error: 'Erro ao alterar perfil', details: err.message });
+  }
+});
+
+// DELETE /api/team/:id/permissions - retira as funções avulsas; fica só o papel
+router.delete('/:id/permissions', async (req, res) => {
+  try {
+    const { count } = await prisma.clinicMember.updateMany({
+      where: { organizationId: req.access.organizationId, userId: req.params.id },
+      data: { permissions: [] },
+    });
+    if (!count) return res.status(404).json({ error: 'Usuário não encontrado' });
+    await logAudit(req, 'team.extra_permissions_removed', 'User', req.params.id, {});
+    res.json({ message: 'Acesso extra retirado' });
+  } catch (err) {
+    res.status(500).json({ error: 'Erro ao retirar acesso extra', details: err.message });
   }
 });
 

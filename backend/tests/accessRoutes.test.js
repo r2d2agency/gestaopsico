@@ -54,6 +54,7 @@ const table = (model) => {
     findUnique: async ({ where, ...a }) => view(model, find(where), a),
     count: async ({ where } = {}) => rows(model).filter((r) => matches(model, r, where)).length,
     create: async ({ data, ...a }) => { const row = { id: `${model}-${seq += 1}`, ...data }; rows(model).push(row); return view(model, row, a); },
+    createMany: async ({ data }) => { data.forEach((d) => rows(model).push({ id: `${model}-${seq += 1}`, permissions: [], visibleAgendaIds: [], ...d })); return { count: data.length }; },
     update: async ({ where, data, ...a }) => { const row = find(where); Object.assign(row, data); return view(model, row, a); },
     updateMany: async ({ where, data }) => { const hit = rows(model).filter((r) => matches(model, r, where)); hit.forEach((r) => Object.assign(r, data)); return { count: hit.length }; },
     upsert: async ({ where, create, update, ...a }) => {
@@ -135,7 +136,7 @@ test('desativar ou suspender corta todas as rotas na hora, e reativar devolve', 
   const paths = ['/auth/me', '/casais', '/org', '/settings/professionals', '/ai/chats', '/tele', '/tests/templates', '/pacientes'];
   for (const path of paths) assert.equal((await call('psi', 'GET', path)).status, 200, path);
 
-  await call('dono', 'PATCH', '/clinic/members/m-psi/status', { status: 'suspended' });
+  member('psi').status = 'suspended';
   for (const path of paths) assert.equal((await call('psi', 'GET', path)).status, 403, path);
   assert.equal((await call('dono', 'GET', '/team')).body.data.find((u) => u.id === 'psi').status, 'inactive');
 
@@ -260,4 +261,59 @@ test('superadmin não transforma login de paciente em conta da equipe', async ()
   assert.equal((await call('super', 'PATCH', '/admin/users/pacUser/role', { role: 'admin' })).status, 400);
   assert.equal((await call('super', 'PATCH', '/admin/users/psi/role', { role: 'patient' })).status, 400);
   assert.equal(user('pacUser').role, 'patient');
+});
+
+test('equipe: conta antiga sem vínculo ganha um, e o papel mostrado é o do vínculo', async () => {
+  db.clinicMember = db.clinicMember.filter((m) => m.userId !== 'psi2');
+  member('sec').role = 'secretary_financial';
+  const { body } = await call('dono', 'GET', '/team');
+  assert.equal(member('psi2').role, 'professional');
+  assert.equal(body.data.find((u) => u.id === 'sec').role, 'secretary_financial');
+  assert.equal(body.maxUsers, 6);
+  assert.equal(db.clinicMember.filter((m) => m.userId === 'pacUser').length, 0);
+  assert.equal(db.clinicMember.filter((m) => m.organizationId === 'B').length, 1);
+});
+
+test('editar papel, supervisor e agendas não reativa quem está desativado', async () => {
+  member('psi2').isSupervisor = true;
+  await call('dono', 'PATCH', '/team/psi/status', { status: 'inactive' });
+  const res = await call('dono', 'PATCH', '/team/psi/role', { role: 'professional', isSupervisor: false, supervisorId: 'psi2', visibleAgendaIds: ['dono'] });
+  assert.equal(res.status, 200);
+  assert.equal(member('psi').supervisorId, 'psi2');
+  assert.deepEqual(member('psi').visibleAgendaIds, ['dono']);
+  assert.equal(member('psi').status, 'suspended');
+  assert.equal((await call('psi', 'GET', '/auth/me')).status, 403);
+});
+
+test('funções avulsas: aparecem para o dono, sobrevivem à edição e só saem quando ele retira', async () => {
+  member('fin').permissions = ['agenda:manage', 'finance:read'];
+  const extras = async () => (await call('dono', 'GET', '/team')).body.data.find((u) => u.id === 'fin').extraPermissions;
+  assert.deepEqual(await extras(), ['agenda:manage']); // finance:read já vem do papel
+  await call('dono', 'PATCH', '/team/fin/role', { role: 'financial' });
+  assert.deepEqual(await extras(), ['agenda:manage']);
+  assert.equal((await call('donoB', 'DELETE', '/team/fin/permissions')).status, 404);
+  assert.equal((await call('sec', 'DELETE', '/team/fin/permissions')).status, 403);
+  assert.equal((await call('dono', 'DELETE', '/team/fin/permissions')).status, 200);
+  assert.deepEqual(await extras(), []);
+});
+
+test('cada pessoa troca a própria senha, informando a atual', async () => {
+  const bcrypt = require('bcryptjs');
+  user('sec').passwordHash = await bcrypt.hash('antiga1', 4);
+  const wrong = await call('sec', 'PATCH', '/auth/change-password', { currentPassword: 'errada', newPassword: 'nova123' });
+  assert.equal(wrong.status, 400);
+  assert.match(wrong.body.error, /atual incorreta/);
+  assert.equal((await call('sec', 'PATCH', '/auth/change-password', { currentPassword: 'antiga1', newPassword: 'nova123' })).status, 200);
+  assert.ok(await bcrypt.compare('nova123', user('sec').passwordHash));
+});
+
+test('superadmin: conta nova já tem vínculo, e papel e situação valem de verdade', async () => {
+  const novo = await call('super', 'POST', '/admin/users', { name: 'N', email: 'n@x.test', password: 'abcdef', role: 'secretary', organizationId: 'A' });
+  assert.equal(novo.status, 201);
+  assert.equal(member(novo.body.id).role, 'secretary');
+  await call('super', 'PATCH', '/admin/users/psi/role', { role: 'financial' });
+  assert.equal((await call('psi', 'GET', '/auth/me')).body.role, 'financial');
+  member('psi').status = 'suspended'; user('psi').status = 'inactive';
+  await call('super', 'PATCH', '/admin/users/psi/status', { status: 'active' });
+  assert.equal((await call('psi', 'GET', '/auth/me')).status, 200);
 });

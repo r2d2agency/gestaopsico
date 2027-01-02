@@ -4,6 +4,7 @@ import { Outlet } from "react-router-dom";
 import AppSidebar from "./AppSidebar";
 import { Bell, Search, Link2, Menu } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
+import { roleLabel } from "@/lib/teamApi";
 import { useQuery } from "@tanstack/react-query";
 import { orgSettingsApi } from "@/lib/portalApi";
 import { toast } from "@/hooks/use-toast";
@@ -81,7 +82,7 @@ export default function AppLayout() {
       navigator.clipboard.writeText(portalUrl);
       toast({ title: "Link do portal copiado!", description: portalUrl });
     } else {
-      toast({ title: "Slug não configurado", description: "Configure o slug do portal em Configurações > Dados da Clínica", variant: "destructive" });
+      toast({ title: "Link do portal não definido", description: "Peça ao dono para definir o link em Clínica, no bloco Portal do paciente", variant: "destructive" });
     }
   };
 
@@ -129,7 +130,7 @@ export default function AppLayout() {
               </div>
               <div className="hidden lg:block">
                 <p className="text-sm font-medium text-foreground">{user?.name || "Usuário"}</p>
-                <p className="text-xs text-muted-foreground capitalize">{user?.role || "profissional"}</p>
+                <p className="text-xs text-muted-foreground">{roleLabel(user?.role)}</p>
               </div>
             </div>
           </div>

@@ -89,7 +89,8 @@ async function setMembership(prisma, {
   const member = await prisma.clinicMember.upsert({
     where: { organizationId_userId: { organizationId, userId } },
     create: { organizationId, userId, ...data, status: 'active', createdBy: actorId || null },
-    update: { ...data, status: 'active', endedAt: null },
+    // Editar não reativa quem está desativado: isso é só do botão Ativar.
+    update: data,
     include: { user: { select: { id: true, name: true, email: true } } },
   });
   await prisma.user.update({ where: { id: userId }, data: { role: normalized.role } });

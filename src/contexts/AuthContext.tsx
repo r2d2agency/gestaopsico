@@ -21,6 +21,8 @@ interface AuthContextType {
   isLoading: boolean;
   login: (email: string, password: string) => Promise<User>;
   register: (data: { name: string; email: string; password: string; planId?: string }) => Promise<User>;
+  /** Relê os dados da própria conta, por exemplo depois de salvar o perfil. */
+  refreshUser: () => Promise<void>;
   logout: () => void;
 }
 
@@ -86,6 +88,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return res.user;
   };
 
+  const refreshUser = async () => {
+    const me = await authApi.me();
+    setUser((current) => ({ ...current, ...me }));
+  };
+
   const logout = () => {
     authApi.logout();
     setToken(null);
@@ -93,7 +100,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, token, isLoading, login, register, logout }}>
+    <AuthContext.Provider value={{ user, token, isLoading, login, register, refreshUser, logout }}>
       {children}
     </AuthContext.Provider>
   );

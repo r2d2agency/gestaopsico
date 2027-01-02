@@ -1,11 +1,8 @@
+import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
-import type { ClinicMember } from "@/lib/clinicApi";
-
-const CLINICIAN_ROLES = ["admin", "professional"];
 
 interface AgendaAccessPickerProps {
-  members: ClinicMember[] | undefined;
-  userId: string;
+  colleagues: Array<{ id: string; name: string }>;
   value: string[];
   onChange: (ids: string[]) => void;
 }
@@ -14,46 +11,28 @@ interface AgendaAccessPickerProps {
  * Lista de colegas cuja agenda o psicólogo pode ver (somente leitura).
  * Não dá acesso a pacientes, prontuários nem dados clínicos.
  */
-export function AgendaAccessPicker({ members, userId, value, onChange }: AgendaAccessPickerProps) {
-  const colleagues = (members || []).filter(
-    (m) => m.status === "active" && m.userId !== userId && CLINICIAN_ROLES.includes(m.role),
-  );
+export function AgendaAccessPicker({ colleagues, value, onChange }: AgendaAccessPickerProps) {
   const toggle = (id: string, checked: boolean) =>
     onChange(checked ? [...new Set([...value, id])] : value.filter((v) => v !== id));
 
   return (
     <div className="space-y-2">
-      <Label>Agendas que pode ver</Label>
+      <Label>Agendas de colegas que pode ver</Label>
       <p className="text-xs text-muted-foreground">
-        Só os horários, para leitura. Não libera pacientes, prontuários nem dados clínicos.
+        Só os horários, para leitura. Não libera pacientes nem prontuários.
       </p>
-      {!userId ? (
-        <p className="text-xs text-muted-foreground">Escolha o psicólogo primeiro.</p>
-      ) : colleagues.length === 0 ? (
+      {colleagues.length === 0 ? (
         <p className="text-xs text-muted-foreground">Nenhum outro psicólogo ativo na clínica.</p>
       ) : (
-        <div className="grid gap-2 sm:grid-cols-3">
+        <div className="grid gap-2 sm:grid-cols-2">
           {colleagues.map((m) => (
-            <label key={m.userId} className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                className="h-4 w-4"
-                checked={value.includes(m.userId)}
-                onChange={(e) => toggle(m.userId, e.target.checked)}
-              />
-              {m.user?.name || m.userId}
+            <label key={m.id} className="flex items-center gap-2 text-sm">
+              <Checkbox checked={value.includes(m.id)} onCheckedChange={(checked) => toggle(m.id, checked === true)} />
+              {m.name}
             </label>
           ))}
         </div>
       )}
     </div>
   );
-}
-
-/** Nomes das agendas liberadas, para exibir na lista da equipe. */
-export function visibleAgendaNames(member: ClinicMember, members: ClinicMember[] | undefined) {
-  return (member.visibleAgendaIds || [])
-    .map((id) => members?.find((m) => m.userId === id)?.user?.name)
-    .filter(Boolean)
-    .join(", ");
 }

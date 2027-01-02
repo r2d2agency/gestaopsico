@@ -45,7 +45,9 @@ const helpItems: HelpItem[] = [
   { icon: Sparkles, title: "Assistente IA", description: "Inteligência artificial para análise de anotações clínicas, sugestões terapêuticas e suporte na elaboração de prontuários. Suporta GPT, Claude e Gemini.", path: "/assistente-ia", roles: ["admin", "professional", "psychologist", "superadmin"], area: "app" },
   { icon: Bot, title: "Whats Gleego", description: "Conecte os agentes e os usuários do Whats Gleego à agenda da clínica e escolha quais agendas cada um alcança.", path: "/whats-gleego", roles: ["admin", "superadmin"], area: "app" },
   { icon: BarChart3, title: "Relatórios", description: "Relatórios detalhados: receita mensal, receita futura, inadimplência, frequência de pacientes e produtividade por profissional. Exporte em PDF.", path: "/relatorios", roles: ["admin", "professional", "psychologist", "financial", "secretary_financial", "superadmin"], area: "app" },
-  { icon: Settings, title: "Configurações", description: "Personalize logo, cores e identidade visual do seu consultório/clínica. Configure dados da organização, profissionais e preferências gerais.", path: "/configuracoes", roles: ["admin", "professional", "psychologist", "superadmin"], area: "app" },
+  { icon: Settings, title: "Meu perfil", description: "Seus dados e sua senha.", path: "/perfil", roles: ["admin", "professional", "psychologist", "secretary", "financial", "secretary_financial", "superadmin"], area: "app" },
+  { icon: Settings, title: "Clínica", description: "Nome, logo, cores, horários da agenda e portal do paciente.", path: "/clinica", roles: ["admin", "superadmin"], area: "app" },
+  { icon: Settings, title: "Equipe", description: "Adicione pessoas, defina o papel, o supervisor e as agendas que cada uma vê, troque senhas e desative acessos.", path: "/equipe", roles: ["admin", "superadmin"], area: "app" },
 
   // Portal do Paciente
   { icon: Smile, title: "Humor (Paciente)", description: "O paciente registra seu estado emocional ao longo do dia — similar ao que existe em apps como Cogni. Os dados alimentam um dashboard que só o psicólogo vê.", path: "/portal/humor", roles: ["patient"], area: "portal" },

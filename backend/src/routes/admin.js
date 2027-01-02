@@ -5,6 +5,8 @@ const jwt = require('jsonwebtoken');
 const { authMiddleware, JWT_SECRET } = require('../middleware/auth');
 const { superadminGuard } = require('../middleware/adminGuard');
 const { logAudit } = require('../services/auditService');
+const { MEMBER_ROLES, setMembership } = require('../services/membershipService');
+const { CLINICIAN_ROLES } = require('../permissions');
 
 const router = express.Router();
 const prisma = require('../db');
@@ -229,7 +231,8 @@ router.post('/users', async (req, res) => {
     const specialty = req.body?.specialty?.trim() || null;
 
     const passwordHash = await bcrypt.hash(password, 10);
-    const user = await prisma.user.create({
+    const user = await prisma.$transaction(async (tx) => {
+    const created = await tx.user.create({
       data: {
         name,
         email,
@@ -243,6 +246,12 @@ router.post('/users', async (req, res) => {
         specialty
       },
       select: { id: true, name: true, email: true, role: true, status: true, organizationId: true, crp: true, phone: true, specialty: true }
+    });
+    // Quem entra pelo painel já nasce com o vínculo da clínica, fonte do papel.
+    if (organizationId && MEMBER_ROLES.includes(created.role)) {
+      await setMembership({ organizationId, userId: created.id, role: created.role, actorId: req.userId }, tx);
+    }
+    return created;
     });
 
     res.status(201).json(user);
@@ -264,8 +273,14 @@ router.patch('/users/:id/status', async (req, res) => {
     const user = await prisma.user.update({
       where: { id },
       data: { status },
-      select: { id: true, name: true, email: true, role: true, status: true }
+      select: { id: true, name: true, email: true, role: true, status: true, organizationId: true }
     });
+    if (user.organizationId) {
+      await prisma.clinicMember.updateMany({
+        where: { organizationId: user.organizationId, userId: id },
+        data: status === 'active' ? { status: 'active', endedAt: null } : { status: 'suspended' },
+      });
+    }
 
     res.json(user);
   } catch (err) {
@@ -294,6 +309,17 @@ router.patch('/users/:id/role', async (req, res) => {
       data: { role },
       select: { id: true, name: true, email: true, role: true, status: true }
     });
+    // O papel que vale é o do vínculo: sem isto, a troca não tinha efeito.
+    if (target.organizationId && MEMBER_ROLES.includes(role)) {
+      await prisma.clinicMember.updateMany({
+        where: { organizationId: target.organizationId, userId: id },
+        data: {
+          role,
+          ...(role === 'professional' ? {} : { supervisorId: null, visibleAgendaIds: [] }),
+          ...(CLINICIAN_ROLES.includes(role) ? {} : { isSupervisor: false }),
+        },
+      });
+    }
 
     res.json(user);
   } catch (err) {

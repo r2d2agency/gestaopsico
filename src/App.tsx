@@ -27,7 +27,8 @@ import AdminBranding from "./pages/admin/AdminBranding";
 import WhatsGleego from "./pages/WhatsGleego";
 import MensagensWhats from "./pages/MensagensWhats";
 import Documentos from "./pages/Documentos";
-import Configuracoes from "./pages/Configuracoes";
+import Equipe from "./pages/Equipe";
+import MeuPerfil from "./pages/MeuPerfil";
 import TestManager from "./pages/TestManager";
 import CasaisPage from "./pages/CasaisPage";
 import PatientHome from "./pages/patient/PatientHome";
@@ -103,12 +104,14 @@ const App = () => (
               <Route path="/casais" element={<CasaisPage />} />
               <Route path="/recursos" element={<RecursosPage />} />
               <Route path="/prontuarios" element={<ProtectedRoute allowedRoles={["admin", "professional", "psychologist", "superadmin"]}><Prontuarios /></ProtectedRoute>} />
-              <Route path="/clinica" element={<ProtectedRoute allowedRoles={["admin", "professional", "superadmin"]}><Clinica /></ProtectedRoute>} />
+              <Route path="/clinica" element={<ProtectedRoute allowedRoles={["admin", "superadmin"]}><Clinica /></ProtectedRoute>} />
+              <Route path="/equipe" element={<ProtectedRoute allowedRoles={["admin", "superadmin"]}><Equipe /></ProtectedRoute>} />
+              <Route path="/perfil" element={<MeuPerfil />} />
               <Route path="/repasses" element={<Navigate to="/financeiro?aba=repasses" replace />} />
               <Route path="/auditoria" element={<ProtectedRoute allowedRoles={["admin", "superadmin"]}><Auditoria /></ProtectedRoute>} />
               <Route path="/relatorios" element={<Relatorios />} />
               <Route path="/teleatendimento" element={<Teleatendimento />} />
-              <Route path="/configuracoes" element={<Configuracoes />} />
+              <Route path="/configuracoes" element={<Navigate to="/perfil" replace />} />
               <Route path="/importacao" element={<ImportacaoDados />} />
               <Route path="/ajuda" element={<HelpPage />} />
             </Route>

@@ -3,6 +3,11 @@
 Documento de apoio à Etapa 8 do roteiro
 [`MODO_CLINICA_ROTEIRO.md`](./MODO_CLINICA_ROTEIRO.md).
 
+> **Atualização (01/2027):** não há mais ativação nem vínculo criado à mão. Toda
+> clínica já opera assim, e a equipe é gerida pelo dono na tela **Equipe**
+> (`/api/team`). As rotas `POST /api/clinic/activate` e `/api/clinic/members`
+> foram removidas; os passos 2 a 5 abaixo ficam só como histórico.
+
 ## Ativação
 
 1. Confirmar que as migrações `20260331000000_add_clinic_mode` e

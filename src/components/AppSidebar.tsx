@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   LayoutDashboard, Users, Calendar, DollarSign, FileText, Heart, Video,
-  BarChart3, Settings, LogOut, Sparkles, BellRing, Bot, ClipboardList, Shield,
+  BarChart3, CircleUserRound, UserCog, LogOut, Sparkles, BellRing, Bot, ClipboardList, Shield,
   HelpCircle, MessageSquare, Building2, X, ChevronDown, FileUp,
   MessagesSquare, Upload, Library, ScrollText,
 } from "lucide-react";
@@ -26,6 +26,7 @@ const mainNav: NavItem[] = [
   { icon: Video, label: "Teleatendimento", path: "/teleatendimento", roles: ["admin", "professional", "psychologist", "superadmin"] },
   { icon: DollarSign, label: "Financeiro", path: "/financeiro", roles: ["admin", "professional", "psychologist", "secretary", "financial", "secretary_financial", "superadmin"] },
   { icon: Building2, label: "Clínica", path: "/clinica", roles: ["admin", "superadmin"] },
+  { icon: UserCog, label: "Equipe", path: "/equipe", roles: ["admin", "superadmin"] },
   { icon: ScrollText, label: "Auditoria", path: "/auditoria", roles: ["admin", "superadmin"] },
   { icon: ClipboardList, label: "Testes", path: "/testes", roles: ["admin", "professional", "psychologist", "superadmin"] },
   { icon: Sparkles, label: "Assistente IA", path: "/assistente-ia", roles: ["admin", "professional", "psychologist", "superadmin"] },
@@ -178,7 +179,7 @@ export default function AppSidebar({ open, onClose }: AppSidebarProps) {
       </nav>
 
       <div className="px-3 py-4 border-t border-sidebar-border space-y-1">
-        {!isPatient && (role === "superadmin" || role === "admin") && (
+        {!isPatient && role === "superadmin" && (
           <Link
             to="/admin"
             onClick={handleNav}
@@ -190,12 +191,12 @@ export default function AppSidebar({ open, onClose }: AppSidebarProps) {
         )}
         {!isPatient && (
           <Link
-            to="/configuracoes"
+            to="/perfil"
             onClick={handleNav}
             className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground transition-all duration-200"
           >
-            <Settings className="w-5 h-5 shrink-0" />
-            Configurações
+            <CircleUserRound className="w-5 h-5 shrink-0" />
+            Meu perfil
           </Link>
         )}
         <button

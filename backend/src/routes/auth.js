@@ -188,7 +188,7 @@ router.patch('/change-password', authMiddleware, async (req, res) => {
     if (!user) return res.status(404).json({ error: 'Usuário não encontrado' });
 
     const valid = await bcrypt.compare(currentPassword, user.passwordHash);
-    if (!valid) return res.status(401).json({ error: 'Senha atual incorreta' });
+    if (!valid) return res.status(400).json({ error: 'Senha atual incorreta' });
 
     const passwordHash = await bcrypt.hash(newPassword, 10);
     await prisma.user.update({
