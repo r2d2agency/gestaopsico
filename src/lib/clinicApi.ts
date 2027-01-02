@@ -56,20 +56,16 @@ export const payoutsApi = {
 
 export interface AuditEvent {
   id: string;
-  action: string;
-  entityType: string;
-  entityId: string | null;
   createdAt: string;
+  actor: string;
+  text: string;
+  subject: string | null;
 }
 
 export const auditApi = {
-  list: (params?: { entityType?: string; entityId?: string; action?: string }) => {
-    const search = new URLSearchParams();
-    if (params?.entityType) search.set("entityType", params.entityType);
-    if (params?.entityId) search.set("entityId", params.entityId);
-    if (params?.action) search.set("action", params.action);
-    const query = search.toString();
-    return apiRequest<AuditEvent[]>(`/audit${query ? `?${query}` : ""}`);
+  list: (filter: Record<string, string>) => {
+    const query = new URLSearchParams(Object.entries(filter).filter(([, value]) => value));
+    return apiRequest<{ events: AuditEvent[]; people: { id: string; name: string }[]; more: boolean }>(`/audit?${query}`);
   },
 };
 

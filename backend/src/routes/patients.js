@@ -393,7 +393,7 @@ router.delete('/:id', async (req, res) => {
       || tenant.CLINICAL_PATIENT_FIELDS.some((key) => patient[key]?.length > 0);
     if (hasHistory) return res.status(409).json({ error: 'Este paciente tem histórico e não pode ser excluído. Deixe-o arquivado.' });
     await prisma.patient.delete({ where: { id: existing.id } });
-    await logAudit(req, 'patient.deleted', 'Patient', existing.id, { scope: existing.scope });
+    await logAudit(req, 'patient.deleted', 'Patient', existing.id, { name: existing.name });
     res.json({ message: 'Paciente removido' });
   } catch (err) {
     res.status(500).json({ error: 'Erro ao remover paciente', details: err.message });

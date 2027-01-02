@@ -10,6 +10,9 @@ const LINKS = {
   couple: { patient1: ['patient', 'patient1Id'], patient2: ['patient', 'patient2Id'], professional: ['user', 'professionalId'] },
   clinicMember: { user: ['user', 'userId'] },
   patient: { professional: ['user', 'professionalId'] },
+  appointment: { patient: ['patient', 'patientId'], couple: ['couple', 'coupleId'] },
+  record: { patient: ['patient', 'patientId'], couple: ['couple', 'coupleId'] },
+  auditEvent: { actor: ['user', 'actorId'] },
   patientPortalMessage: { patient: ['patient', 'patientId'], professional: ['user', 'professionalId'] },
 };
 const MANY = { patient: { clinicLinks: ['patientClinicLink', 'patientId'] }, user: { clinicMemberships: ['clinicMember', 'userId'] }, couple: { records: ['record', 'coupleId'], appointments: ['appointment', 'coupleId'] } };
@@ -28,13 +31,18 @@ function matches(model, row, where = {}) {
     }
     const one = LINKS[model]?.[key];
     if (one) { const t = rows(one[0]).find((r) => r.id === row[one[1]]); return Boolean(t) && matches(one[0], t, cond); }
-    const value = row[key] ?? null;
-    if (cond === null || typeof cond !== 'object') return value === cond;
-    if ('in' in cond) return cond.in.includes(value);
-    if ('notIn' in cond) return !cond.notIn.includes(value);
-    if ('not' in cond) return value !== cond.not;
-    if ('gte' in cond) return value >= cond.gte;
-    throw new Error(`filtro ${key} sem suporte no teste`);
+    const plain = (v) => (v instanceof Date ? v.getTime() : v ?? null);
+    const value = plain(row[key]);
+    if (cond === null || typeof cond !== 'object' || cond instanceof Date) return value === plain(cond);
+    return Object.entries(cond).every(([op, x]) => {
+      if (op === 'in') return x.includes(value);
+      if (op === 'notIn') return !x.includes(value);
+      if (op === 'not') return value !== plain(x);
+      if (op === 'gte') return value !== null && value >= plain(x);
+      if (op === 'lte') return value !== null && value <= plain(x);
+      if (op === 'lt') return value !== null && value < plain(x);
+      throw new Error(`filtro ${key}.${op} sem suporte no teste`);
+    });
   });
 }
 function view(model, row, { include, select } = {}) {
@@ -81,7 +89,7 @@ const app = express();
 app.use(express.json());
 const routes = {
   auth: 'auth', team: 'team', clinic: 'clinic', settings: 'settings', org: 'orgSettings', casais: 'couples', portal: 'patientPortal', ai: 'aiAgents',
-  tele: 'telehealth', tests: 'tests', admin: 'admin', eventos: 'events', recursos: 'resources', pacientes: 'patients', prontuarios: 'records', mood: 'mood', goals: 'goals', tasks: 'tasks', messages: 'messages', avisos: 'notifications',
+  tele: 'telehealth', tests: 'tests', admin: 'admin', eventos: 'events', recursos: 'resources', pacientes: 'patients', prontuarios: 'records', mood: 'mood', goals: 'goals', tasks: 'tasks', messages: 'messages', avisos: 'notifications', consultas: 'appointments', auditoria: 'audit', relatorios: 'reports',
 };
 for (const [path, file] of Object.entries(routes)) app.use(`/${path}`, require(`../src/routes/${file}`));
 const server = http.createServer(app);
@@ -521,4 +529,90 @@ test('humor do paciente: o psicólogo dele e o dono veem; os outros não', async
   db.moodEntry = [{ id: 'h1', patientId: 'p1', mood: 4, emotions: [], date: new Date() }];
   for (const id of ['psi', 'dono']) assert.equal((await call(id, 'GET', '/mood/patient/p1')).body.entries.length, 1, id);
   for (const id of ['psi2', 'sec', 'fin', 'donoB']) assert.notEqual((await call(id, 'GET', '/mood/patient/p1')).status, 200, id);
+});
+
+const utc = (day) => new Date(`${day}T00:00:00.000Z`);
+
+test('auditoria: em português, com quem fez e em quem, e só da própria clínica', async () => {
+  db.patient = [{ id: 'p1', name: 'Ana', organizationId: 'A', professionalId: 'psi' }, { id: 'pb', name: 'Segredo B', organizationId: 'B' }];
+  db.record = [{ id: 'r1', organizationId: 'A', patientId: 'p1', date: utc('2026-05-04'), content: 'sigiloso' }];
+  const event = (id, organizationId, action, entityType, entityId, extra = {}) => ({ id, organizationId, action, entityType, entityId, actorId: 'psi', createdAt: new Date('2026-05-10T12:00:00Z'), details: null, ...extra });
+  db.auditEvent = [
+    event('e1', 'A', 'record.read', 'Record', 'r1'),
+    event('e2', 'A', 'patient.updated', 'Patient', 'pb'),
+    event('e3', 'B', 'patient.updated', 'Patient', 'pb'),
+    event('e4', 'A', 'gleego.appointment_created', 'Appointment', 'sumiu', { actorId: null, details: { origem: 'whats_gleego', acesso: 'Recepção' } }),
+  ];
+  for (const user of ['psi', 'sec', 'fin']) assert.equal((await call(user, 'GET', '/auditoria')).status, 403);
+  const all = (await call('dono', 'GET', '/auditoria')).body;
+  assert.deepEqual(all.events.map((e) => [e.actor, e.text, e.subject]), [
+    ['psi', 'Abriu um prontuário', 'Ana, sessão de 04/05/2026'],
+    ['psi', 'Alterou o cadastro do paciente', null],
+    ['Whats Gleego (Recepção)', 'Marcou a consulta', null],
+  ]);
+  assert.ok(!JSON.stringify(all).includes('Segredo') && !JSON.stringify(all).includes('sigiloso'));
+  assert.equal((await call('dono', 'GET', '/auditoria?area=prontuarios')).body.events.length, 1);
+  assert.equal((await call('dono', 'GET', '/auditoria?from=2026-05-11')).body.events.length, 0);
+});
+
+test('auditoria: toda ação gravada pelo sistema tem texto em português', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { LABELS } = require('../src/services/auditLabels');
+  const dir = path.join(__dirname, '../src/routes');
+  const source = fs.readdirSync(dir).map((file) => fs.readFileSync(path.join(dir, file), 'utf8')).join('\n');
+  const calls = [...source.matchAll(/(?:logAudit\(req,|finish\(req, appointment,)([^{;]*)/g)].map((m) => m[1]).join(' ');
+  const actions = [...new Set([...calls.matchAll(/'([a-z]+\.[a-z_]+)'/g)].map((m) => m[1]))];
+  assert.ok(actions.length > 45, `só ${actions.length} ações encontradas`);
+  assert.deepEqual(actions.filter((a) => !LABELS[a]), []);
+});
+
+test('relatórios: a secretária não entra, o psicólogo vê só o dele e a presença conta as faltas', async () => {
+  const apt = (professionalId, status, organizationId = 'A', date = '2026-05-04') => ({ id: `a${Math.random()}`, type: 'individual', professionalId, organizationId, status, date: utc(date) });
+  db.appointment = [apt('psi', 'completed'), apt('psi', 'completed'), apt('psi', 'completed'), apt('psi', 'missed_free'), apt('psi2', 'missed_charged'),
+    apt('psi', 'scheduled'), apt('psi', 'completed', 'A', '2026-06-01'), { ...apt('psi', 'blocked'), type: 'blocked' }, apt('psiB', 'completed', 'B')];
+  const acc = (professionalId, value, extra = {}) => ({ id: `c${Math.random()}`, type: 'receivable', professionalId, organizationId: 'A', value, status: 'paid', dueDate: utc('2026-05-04'), paidAt: new Date('2026-05-10T12:00:00Z'), ...extra });
+  db.account = [acc('psi', 200, { paymentMethod: 'pix' }), acc('psi2', 100),
+    acc('psi', 50, { paidAt: new Date('2026-06-01T02:00:00Z') }), // 31/05 às 23h em Brasília
+    acc('psi', 70, { paidAt: new Date('2026-06-01T04:00:00Z') }), acc('psi2', 30, { status: 'pending', paidAt: null }),
+    acc('psi', 999, { organizationId: 'B' }), acc('dono', 40, { type: 'payable' })];
+  const url = '/relatorios?from=2026-05-01&to=2026-05-31';
+  assert.equal((await call('sec', 'GET', url)).status, 403);
+  assert.equal((await call('dono', 'GET', '/relatorios?from=2026-05-31&to=2026-05-01')).status, 400);
+  const clinic = (await call('fin', 'GET', url)).body;
+  assert.deepEqual(clinic.money, { received: 350, expenses: 40, pending: 0, overdue: 30 });
+  assert.deepEqual(clinic.sessions, { done: 3, missed: 2, cancelled: 0, unmarked: 1, upcoming: 0, attendance: 60 });
+  assert.deepEqual(clinic.people.map((p) => [p.name, p.received, p.attendance]), [['psi', 250, 75], ['psi2', 100, 0]]);
+  const mine = (await call('psi', 'GET', url)).body;
+  assert.equal(mine.money.received, 250);
+  assert.equal(mine.sessions.attendance, 75);
+  assert.deepEqual(mine.people, []);
+});
+
+test('bloqueio de vários dias: pula o dia com consulta e avisa; só na própria agenda', async () => {
+  db.patient = [{ id: 'p1', name: 'Ana', organizationId: 'A', professionalId: 'psi' }];
+  db.appointment = [{ id: 'a1', type: 'individual', professionalId: 'psi', organizationId: 'A', patientId: 'p1', status: 'scheduled', date: utc('2027-03-03'), time: '10:00', duration: 50 }];
+  const body = { from: '2027-03-01', to: '2027-03-07', start: '08:00', end: '18:00', weekdays: [1, 3, 5], reason: 'Férias' };
+  const made = await call('psi', 'POST', '/consultas/bloqueios', body);
+  assert.equal(made.status, 201);
+  assert.equal(made.body.created, 2);
+  assert.deepEqual(made.body.conflicts.map((c) => [c.date, c.name]), [['2027-03-03', 'Ana']]);
+  assert.deepEqual(db.appointment.slice(1).map((a) => [a.professionalId, a.organizationId, a.duration, a.status]), [['psi', 'A', 600, 'blocked'], ['psi', 'A', 600, 'blocked']]);
+  assert.equal((await call('psi', 'POST', '/consultas/bloqueios', body)).body.created, 0);
+  assert.equal((await call('psi', 'POST', '/consultas/bloqueios', { ...body, professional_id: 'psi2' })).status, 403);
+  assert.equal((await call('sec', 'POST', '/consultas/bloqueios', body)).status, 400);
+  assert.equal((await call('sec', 'POST', '/consultas/bloqueios', { ...body, professional_id: 'psi2' })).body.created, 3);
+  assert.equal((await call('fin', 'POST', '/consultas/bloqueios', { ...body, professional_id: 'psi2' })).status, 403);
+  assert.equal((await call('psi', 'POST', '/consultas/bloqueios', { ...body, end: '07:00' })).status, 400);
+});
+
+test('recursos: precisa de conteúdo ou link da internet, e só quem criou altera', async () => {
+  assert.equal((await call('psi', 'POST', '/recursos', { title: 'Vazio' })).status, 400);
+  assert.equal((await call('psi', 'POST', '/recursos', { title: 'X', externalUrl: 'javascript:alert(1)' })).status, 400);
+  const made = await call('psi', 'POST', '/recursos', { title: 'Respiração', description: 'Passo a passo', isGlobal: true });
+  assert.equal(made.status, 201);
+  assert.equal(made.body.isGlobal, false);
+  assert.equal((await call('psi2', 'PUT', `/recursos/${made.body.id}`, { title: 'Y', description: 'z' })).status, 404);
+  assert.equal((await call('psi', 'PUT', `/recursos/${made.body.id}`, { title: 'Novo', externalUrl: 'https://exemplo.com/a' })).body.title, 'Novo');
+  assert.equal((await call('psi2', 'GET', '/recursos')).body.length, 0);
 });

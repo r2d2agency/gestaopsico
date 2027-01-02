@@ -36,6 +36,7 @@ const notificationsRoutes = require('./routes/notifications');
 const clinicRoutes = require('./routes/clinic');
 const payoutsRoutes = require('./routes/payouts');
 const auditRoutes = require('./routes/audit');
+const reportsRoutes = require('./routes/reports');
 
 const { generateMonthlyCharges } = require('./services/billingService');
 const prisma = require('./db');
@@ -110,6 +111,7 @@ app.use('/api/notifications', notificationsRoutes);
 app.use('/api/clinic', clinicRoutes);
 app.use('/api/payouts', payoutsRoutes);
 app.use('/api/audit', auditRoutes);
+app.use('/api/relatorios', reportsRoutes);
 
 // Mensalidades do mês: ao iniciar e a cada hora. Repetir não duplica.
 async function runMonthlyCharges() {

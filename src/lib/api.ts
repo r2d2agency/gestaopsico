@@ -144,6 +144,8 @@ export const consultasApi = {
   resetStatus: (id: string) => apiRequest<{ message: string }>(`/consultas/${id}/reset-status`, { method: "POST" }),
   approve: (id: string) => apiRequest(`/consultas/${id}/approve`, { method: "POST" }),
   reject: (id: string) => apiRequest(`/consultas/${id}/reject`, { method: "POST" }),
+  block: (body: { professional_id?: string; from: string; to: string; start: string; end: string; weekdays?: number[]; reason: string }) =>
+    apiRequest<{ created: number; conflicts: { id: string; date: string; time: string; name: string }[] }>("/consultas/bloqueios", { method: "POST", body }),
 };
 
 // Casais
@@ -258,7 +260,7 @@ export interface Consulta {
   time: string;
   duration: number;
   value: number;
-  status: "scheduled" | "completed" | "cancelled";
+  status: string;
   payment_status: "pending" | "paid" | "overdue" | "cancelled";
   mode: "video" | "in_person";
   attended?: boolean;

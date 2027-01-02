@@ -456,7 +456,7 @@ router.delete('/:id', async (req, res) => {
     // Mensalidade fica como cancelada: se fosse apagada, o sistema a criaria de novo.
     if (existing.referenceMonth) await prisma.account.update({ where: { id: existing.id }, data: { status: 'cancelled', paidAt: null } });
     else await prisma.account.delete({ where: { id: existing.id } });
-    await logAudit(req, 'account.deleted', 'Account', existing.id, { scope: existing.scope });
+    await logAudit(req, 'account.deleted', 'Account', existing.id, { description: existing.description, value: Number(existing.value) });
     res.json({ message: 'Conta removida' });
   } catch (err) {
     res.status(500).json({ error: 'Erro ao remover conta' });

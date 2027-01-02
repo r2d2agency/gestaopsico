@@ -1,349 +1,206 @@
-import { useState, useEffect } from "react";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Plus, Search, FileText, Music, Video, BookOpen, ExternalLink, Download, Trash2, Loader2, Wand2, Sparkles } from "lucide-react";
-import { Input } from "@/components/ui/input";
-import { useToast } from "@/hooks/use-toast";
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Copy, Download, ExternalLink, Loader2, MoreHorizontal, Plus, Search, Sparkles } from "lucide-react";
+import { toast } from "sonner";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
+  AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { resourcesApi, TherapeuticResource } from "@/lib/resourcesApi";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/contexts/AuthContext";
+import { useAiStatus } from "@/hooks/useAi";
+import { resourcesApi, type ResourceInput, type TherapeuticResource } from "@/lib/resourcesApi";
+import { plainText, printDocument, toHtml } from "@/lib/richText";
 
-const ICON_MAP: Record<string, any> = {
-  PDF: FileText,
-  Audio: Music,
-  Video: Video,
-  Template: BookOpen,
-};
+const KEY = ["resources"];
+const EMPTY: ResourceInput = { title: "", category: "", description: "", externalUrl: "" };
+const onError = (err: Error) => toast.error(err.message);
+
+/** Só links da internet: um endereço gravado errado não pode rodar nada na página. */
+function linkOf(r: TherapeuticResource) {
+  const url = r.externalUrl || r.fileUrl || "";
+  return /^https?:\/\//i.test(url) ? url : null;
+}
+
+function EditDialog({ resource, onClose }: { resource: TherapeuticResource | "new"; onClose: () => void }) {
+  const qc = useQueryClient();
+  const editing = resource === "new" ? null : resource;
+  const [form, setForm] = useState<ResourceInput>(editing
+    ? { title: editing.title, category: editing.category, description: editing.description || "", externalUrl: editing.externalUrl || "" }
+    : EMPTY);
+  const set = (key: keyof ResourceInput) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [key]: e.target.value }));
+  const save = useMutation({
+    mutationFn: () => (editing ? resourcesApi.update(editing.id, form) : resourcesApi.create(form)),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: KEY }); toast.success("Recurso salvo"); onClose(); },
+    onError,
+  });
+  const ready = form.title.trim() && (form.description.trim() || form.externalUrl.trim());
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{editing ? "Editar recurso" : "Novo recurso"}</DialogTitle>
+          <DialogDescription>Escreva o material ou cole o link de um arquivo, vídeo ou áudio.</DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="space-y-1.5"><Label htmlFor="res-title">Título</Label><Input id="res-title" value={form.title} onChange={set("title")} placeholder="Ex.: Guia de sono" /></div>
+          <div className="space-y-1.5"><Label htmlFor="res-category">Categoria</Label><Input id="res-category" value={form.category} onChange={set("category")} placeholder="Ex.: Ansiedade" /></div>
+          <div className="space-y-1.5 sm:col-span-2"><Label htmlFor="res-link">Link (opcional)</Label><Input id="res-link" type="url" value={form.externalUrl} onChange={set("externalUrl")} placeholder="https://" /></div>
+          <div className="space-y-1.5 sm:col-span-2"><Label htmlFor="res-text">Conteúdo</Label><Textarea id="res-text" rows={12} value={form.description} onChange={set("description")} /></div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>Cancelar</Button>
+          <Button onClick={() => save.mutate()} disabled={!ready || save.isPending}>{save.isPending && <Loader2 className="h-4 w-4 animate-spin" />}Salvar</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function GenerateDialog({ onClose, onDone }: { onClose: () => void; onDone: (r: TherapeuticResource) => void }) {
+  const qc = useQueryClient();
+  const [prompt, setPrompt] = useState("");
+  const [category, setCategory] = useState("");
+  const run = useMutation({
+    mutationFn: () => resourcesApi.generate({ prompt, category }),
+    onSuccess: (created) => { qc.invalidateQueries({ queryKey: KEY }); onDone(created); },
+    onError,
+  });
+  return (
+    <Dialog open onOpenChange={(open) => !open && !run.isPending && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Criar com IA</DialogTitle>
+          <DialogDescription>O material é salvo nos seus recursos. Revise antes de usar com um paciente.</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4">
+          <div className="space-y-1.5"><Label htmlFor="gen-prompt">O que você precisa?</Label><Textarea id="gen-prompt" rows={4} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Ex.: exercício de respiração de 5 minutos para quem nunca praticou" /></div>
+          <div className="space-y-1.5"><Label htmlFor="gen-category">Categoria (opcional)</Label><Input id="gen-category" value={category} onChange={(e) => setCategory(e.target.value)} /></div>
+        </div>
+        <DialogFooter>
+          <Button onClick={() => run.mutate()} disabled={!prompt.trim() || run.isPending}>{run.isPending && <Loader2 className="h-4 w-4 animate-spin" />}{run.isPending ? "Criando" : "Criar"}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 export default function RecursosPage() {
-  const { toast } = useToast();
   const { user } = useAuth();
-  const [searchTerm, setSearchTerm] = useState("");
-  const [resources, setResources] = useState<TherapeuticResource[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
-  const [isGenerateDialogOpen, setIsGenerateDialogOpen] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [newResource, setNewResource] = useState({ title: "", category: "", type: "PDF" });
-  const [aiPrompt, setAiPrompt] = useState("");
-  const [selectedAiCategory, setSelectedAiCategory] = useState("");
+  const qc = useQueryClient();
+  const { data: ai } = useAiStatus();
+  const { data = [], isLoading, error, refetch } = useQuery({ queryKey: KEY, queryFn: () => resourcesApi.list() });
+  const [search, setSearch] = useState("");
+  const [viewing, setViewing] = useState<TherapeuticResource | null>(null);
+  const [editing, setEditing] = useState<TherapeuticResource | "new" | null>(null);
+  const [generating, setGenerating] = useState(false);
+  const [deleting, setDeleting] = useState<TherapeuticResource | null>(null);
+  const remove = useMutation({
+    mutationFn: (id: string) => resourcesApi.delete(id),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: KEY }); toast.success("Recurso excluído"); },
+    onError,
+  });
 
-  useEffect(() => {
-    fetchResources();
-  }, []);
-
-  const fetchResources = async () => {
-    try {
-      setIsLoading(true);
-      const data = await resourcesApi.list();
-      setResources(data);
-    } catch (error) {
-      console.error("Error fetching resources:", error);
-      toast({
-        title: "Erro",
-        description: "Não foi possível carregar os recursos.",
-        variant: "destructive",
-      });
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const filteredResources = resources.filter(resource =>
-    resource.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    resource.category.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    resource.type.toLowerCase().includes(searchTerm.toLowerCase())
-  );
-
-  const handleAction = (action: string, title: string) => {
-    toast({
-      title: `${action} Recurso`,
-      description: `Ação "${action}" realizada para: ${title}`,
-    });
-  };
-
-  const handleDelete = async (id: string) => {
-    if (!confirm("Tem certeza que deseja excluir este recurso?")) return;
-    try {
-      await resourcesApi.delete(id);
-      setResources(prev => prev.filter(r => r.id !== id));
-      toast({
-        title: "Sucesso",
-        description: "Recurso removido com sucesso!",
-      });
-    } catch (error) {
-      toast({
-        title: "Erro",
-        description: "Não foi possível remover o recurso.",
-        variant: "destructive",
-      });
-    }
-  };
-
-  const handleAddResource = async () => {
-    if (!newResource.title || !newResource.category) {
-      toast({
-        title: "Erro",
-        description: "Preencha todos os campos para adicionar um recurso.",
-        variant: "destructive",
-      });
-      return;
-    }
-
-    try {
-      setIsSubmitting(true);
-      const created = await resourcesApi.create(newResource);
-      setResources([created, ...resources]);
-      setIsAddDialogOpen(false);
-      setNewResource({ title: "", category: "", type: "PDF" });
-      toast({
-        title: "Sucesso",
-        description: "Novo recurso adicionado com sucesso!",
-      });
-    } catch (error) {
-      toast({
-        title: "Erro",
-        description: "Não foi possível adicionar o recurso.",
-        variant: "destructive",
-      });
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleGenerateResource = async () => {
-    if (!aiPrompt) {
-      toast({
-        title: "Erro",
-        description: "Descreva o que você quer que a IA gere.",
-        variant: "destructive",
-      });
-      return;
-    }
-
-    try {
-      setIsSubmitting(true);
-      const created = await resourcesApi.generate({ 
-        prompt: aiPrompt, 
-        category: selectedAiCategory,
-        type: "Template"
-      });
-      setResources([created, ...resources]);
-      setIsGenerateDialogOpen(false);
-      setAiPrompt("");
-      toast({
-        title: "Sucesso!",
-        description: "Recurso terapêutico gerado e salvo pela IA.",
-      });
-    } catch (error) {
-      toast({
-        title: "Erro na geração",
-        description: "Não foi possível gerar o recurso com IA. Verifique se você configurou uma chave de API nas configurações de IA.",
-        variant: "destructive",
-      });
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
+  const term = search.trim().toLowerCase();
+  const list = data.filter((r) => `${r.title} ${r.category}`.toLowerCase().includes(term));
+  const copy = (r: TherapeuticResource) => navigator.clipboard.writeText([r.title, plainLines(r.description), linkOf(r)].filter(Boolean).join("\n\n"))
+    .then(() => toast.success("Texto copiado"), () => toast.error("Não foi possível copiar"));
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-display font-bold text-foreground">Recursos Terapêuticos</h1>
-          <p className="text-muted-foreground">Biblioteca de materiais para compartilhar com seus pacientes.</p>
+          <h1 className="font-display text-2xl font-bold text-foreground">Recursos</h1>
+          <p className="text-sm text-muted-foreground">Seus materiais de apoio para usar com os pacientes.</p>
         </div>
-        
         <div className="flex gap-2">
-          <Dialog open={isGenerateDialogOpen} onOpenChange={setIsGenerateDialogOpen}>
-            <DialogTrigger asChild>
-              <Button variant="outline" className="shrink-0 gap-2 border-primary text-primary hover:bg-primary/10">
-                <Wand2 className="w-4 h-4" /> Sugestões com IA
-              </Button>
-            </DialogTrigger>
-            <DialogContent className="sm:max-w-[500px]">
-              <DialogHeader>
-                <DialogTitle className="flex items-center gap-2">
-                  <Sparkles className="w-5 h-5 text-primary" />
-                  Gerar Recurso com IA
-                </DialogTitle>
-                <DialogDescription>
-                  Descreva o material que você precisa (ex: "Exercício de respiração para pânico" ou "Guia de higiene do sono") e a IA criará o conteúdo para você.
-                </DialogDescription>
-              </DialogHeader>
-              <div className="grid gap-4 py-4">
-                <div className="grid gap-2">
-                  <Label htmlFor="prompt">O que você precisa?</Label>
-                  <textarea 
-                    id="prompt" 
-                    className="flex min-h-[100px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-                    placeholder="Ex: Crie um guia passo a passo de meditação mindfulness de 5 minutos para iniciantes com foco em ansiedade."
-                    value={aiPrompt}
-                    onChange={(e) => setAiPrompt(e.target.value)}
-                  />
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="aiCategory">Categoria (Opcional)</Label>
-                  <Input 
-                    id="aiCategory" 
-                    placeholder="Ex: Ansiedade, Meditação" 
-                    value={selectedAiCategory}
-                    onChange={(e) => setSelectedAiCategory(e.target.value)}
-                  />
-                </div>
-              </div>
-              <DialogFooter>
-                <Button onClick={handleGenerateResource} disabled={isSubmitting} className="w-full gap-2">
-                  {isSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-                  Gerar e Salvar na Biblioteca
-                </Button>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
-
-          <Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
-            <DialogTrigger asChild>
-              <Button className="shrink-0 gap-2">
-                <Plus className="w-4 h-4" /> Adicionar Recurso
-              </Button>
-            </DialogTrigger>
-            <DialogContent className="sm:max-w-[425px]">
-              <DialogHeader>
-                <DialogTitle>Adicionar Novo Recurso</DialogTitle>
-                <DialogDescription>
-                  Preencha as informações do material que deseja disponibilizar na biblioteca.
-                </DialogDescription>
-              </DialogHeader>
-              <div className="grid gap-4 py-4">
-                <div className="grid gap-2">
-                  <Label htmlFor="title">Título</Label>
-                  <Input 
-                    id="title" 
-                    value={newResource.title}
-                    onChange={(e) => setNewResource({ ...newResource, title: e.target.value })}
-                    placeholder="Ex: Guia de Meditação" 
-                  />
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="category">Categoria</Label>
-                  <Input 
-                    id="category" 
-                    value={newResource.category}
-                    onChange={(e) => setNewResource({ ...newResource, category: e.target.value })}
-                    placeholder="Ex: Meditação, Ansiedade, Bem-estar" 
-                  />
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="type">Tipo de Material</Label>
-                  <Select 
-                    value={newResource.type} 
-                    onValueChange={(value) => setNewResource({ ...newResource, type: value })}
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder="Selecione o tipo" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="PDF">Documento (PDF)</SelectItem>
-                      <SelectItem value="Audio">Áudio (MP3)</SelectItem>
-                      <SelectItem value="Video">Vídeo</SelectItem>
-                      <SelectItem value="Template">Template / Exercício</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-              <DialogFooter>
-                <Button onClick={handleAddResource} disabled={isSubmitting}>
-                  {isSubmitting ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null}
-                  Salvar Recurso
-                </Button>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
+          {ai?.source && <Button variant="outline" onClick={() => setGenerating(true)}><Sparkles className="h-4 w-4" />Criar com IA</Button>}
+          <Button onClick={() => setEditing("new")}><Plus className="h-4 w-4" />Novo recurso</Button>
         </div>
-      </div>
+      </header>
 
-      <div className="flex items-center gap-2 max-w-md">
-        <div className="relative flex-1">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-          <Input 
-            placeholder="Pesquisar recursos..." 
-            className="pl-9" 
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-          />
+      {data.length > 0 && (
+        <div className="relative max-w-md">
+          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input aria-label="Buscar recurso" placeholder="Buscar por título ou categoria" className="pl-9" value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
-      </div>
+      )}
 
-      {isLoading ? (
-        <div className="flex justify-center py-20">
-          <Loader2 className="w-8 h-8 animate-spin text-primary" />
+      {isLoading ? <Skeleton className="h-64 rounded-xl" /> : error ? (
+        <div className="rounded-xl border bg-card p-8 text-center text-sm text-muted-foreground">
+          <p>Não foi possível carregar os recursos.</p><Button className="mt-3" size="sm" variant="outline" onClick={() => refetch()}>Tentar de novo</Button>
         </div>
+      ) : list.length === 0 ? (
+        <p className="rounded-xl border bg-card p-8 text-center text-sm text-muted-foreground">
+          {term ? "Nenhum recurso com esse nome." : "Nenhum recurso ainda. Guarde aqui exercícios, orientações e links que você usa com frequência."}
+        </p>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-          {filteredResources.map((resource) => {
-            const Icon = ICON_MAP[resource.type] || FileText;
+        <ul className="divide-y rounded-xl border bg-card">
+          {list.map((r) => {
+            const link = linkOf(r);
+            const mine = r.professionalId === user?.id;
             return (
-              <Card key={resource.id} className="group hover:border-primary/50 transition-colors shadow-sm relative">
-                <CardHeader className="pb-2">
-                  <div className="w-10 h-10 rounded-lg bg-primary/10 flex items-center justify-center mb-3">
-                    <Icon className="w-5 h-5 text-primary" />
-                  </div>
-                  <CardTitle className="text-base font-semibold">{resource.title}</CardTitle>
-                  <CardDescription className="text-xs">{resource.category} • {resource.type}</CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <div className="flex items-center justify-between mt-2">
-                    <div className="flex gap-1">
-                      <Button 
-                        variant="ghost" 
-                        size="sm" 
-                        className="h-8 px-2 text-xs"
-                        onClick={() => handleAction("Visualizar", resource.title)}
-                      >
-                        <ExternalLink className="w-3 h-3 mr-1" /> Ver
-                      </Button>
-                      <Button 
-                        variant="ghost" 
-                        size="sm" 
-                        className="h-8 px-2 text-xs"
-                        onClick={() => handleAction("Baixar", resource.title)}
-                      >
-                        <Download className="w-3 h-3 mr-1" /> Baixar
-                      </Button>
-                    </div>
-                    {resource.professionalId === user?.id && (
-                      <Button 
-                        variant="ghost" 
-                        size="sm" 
-                        className="h-8 px-2 text-xs text-destructive hover:text-destructive hover:bg-destructive/10"
-                        onClick={() => handleDelete(resource.id)}
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </Button>
-                    )}
-                  </div>
-                </CardContent>
-              </Card>
+              <li key={r.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 md:px-5">
+                <div className="w-full min-w-0 sm:w-auto sm:flex-1">
+                  <p className="font-medium text-foreground">{r.title}</p>
+                  <p className="truncate text-sm text-muted-foreground">{[r.category, plainText(r.description || "") || link || "Sem conteúdo"].filter(Boolean).join(" · ")}</p>
+                </div>
+                <div className="-ml-3 flex items-center gap-1 sm:ml-0">
+                  {r.description && <Button size="sm" variant="ghost" onClick={() => setViewing(r)}>Ver</Button>}
+                  {r.description && <Button size="sm" variant="ghost" onClick={() => printDocument(r.title, r.description!)}><Download className="h-4 w-4" />Baixar PDF</Button>}
+                  {link && <Button size="sm" variant="ghost" asChild><a href={link} target="_blank" rel="noopener noreferrer"><ExternalLink className="h-4 w-4" />Abrir link</a></Button>}
+                  {!r.description && !link && mine && <Button size="sm" variant="outline" onClick={() => setEditing(r)}>Completar</Button>}
+                  {mine && (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild><Button size="icon" variant="ghost" aria-label={`Mais opções de ${r.title}`}><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuItem onSelect={() => setEditing(r)}>Editar</DropdownMenuItem>
+                        <DropdownMenuItem className="text-destructive" onSelect={() => setDeleting(r)}>Excluir</DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )}
+                </div>
+              </li>
             );
           })}
-        </div>
+        </ul>
       )}
-      
-      {!isLoading && filteredResources.length === 0 && (
-        <div className="text-center py-10 text-muted-foreground">
-          {searchTerm ? `Nenhum recurso encontrado para "${searchTerm}".` : "Nenhum recurso disponível no momento."}
-        </div>
+
+      {viewing && (
+        <Dialog open onOpenChange={(open) => !open && setViewing(null)}>
+          <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
+            <DialogHeader><DialogTitle>{viewing.title}</DialogTitle><DialogDescription>{viewing.category}</DialogDescription></DialogHeader>
+            <div
+              className="space-y-3 break-words text-sm leading-relaxed [&_h3]:pt-2 [&_h3]:text-base [&_h3]:font-semibold [&_ol]:list-decimal [&_ol]:space-y-1 [&_ol]:pl-5 [&_ul]:list-disc [&_ul]:space-y-1 [&_ul]:pl-5"
+              dangerouslySetInnerHTML={{ __html: toHtml(viewing.description || "") }}
+            />
+            <DialogFooter className="gap-2">
+              <Button variant="outline" onClick={() => copy(viewing)}><Copy className="h-4 w-4" />Copiar texto</Button>
+              <Button onClick={() => printDocument(viewing.title, viewing.description || "")}><Download className="h-4 w-4" />Baixar PDF</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       )}
+      {editing && <EditDialog resource={editing} onClose={() => setEditing(null)} />}
+      {generating && <GenerateDialog onClose={() => setGenerating(false)} onDone={(r) => { setGenerating(false); setViewing(r); }} />}
+      <AlertDialog open={!!deleting} onOpenChange={(open) => !open && setDeleting(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader><AlertDialogTitle>Excluir "{deleting?.title}"?</AlertDialogTitle><AlertDialogDescription>Não dá para desfazer.</AlertDialogDescription></AlertDialogHeader>
+          <AlertDialogFooter><AlertDialogCancel>Voltar</AlertDialogCancel><AlertDialogAction onClick={() => deleting && remove.mutate(deleting.id)}>Excluir</AlertDialogAction></AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
+}
+
+/** Para colar em outro lugar: sem marcas de formatação, mantendo as linhas. */
+function plainLines(text?: string | null) {
+  return (text || "").replace(/^#{1,6}\s+/gm, "").replace(/\*\*(.+?)\*\*/g, "$1");
 }

@@ -27,6 +27,8 @@ const CAPABILITIES = {
   'finance:manage': [...CLINICIAN_ROLES, 'financial', ...SECRETARY_ROLES],
   'payout:manage': [...OWNER_ROLES, 'financial'],
   'audit:read': [...OWNER_ROLES],
+  // A secretária cobra, mas não vê os totais da clínica.
+  'report:read': [...CLINICIAN_ROLES, 'financial', 'secretary_financial'],
 };
 
 /** Papéis legados: "psychologist" e "supervisor" viram "professional". */

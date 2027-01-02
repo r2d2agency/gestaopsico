@@ -164,6 +164,56 @@ function generateRecurringDates(startDate, frequency, durationMonths) {
   return dates;
 }
 
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+const minutesOf = (time) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+
+// POST /api/consultas/bloqueios - bloqueia um horário em um dia ou em vários de uma vez.
+// Dia com consulta no horário não é bloqueado: volta na lista para a pessoa resolver.
+router.post('/bloqueios', async (req, res) => {
+  try {
+    const { from, to = from, start, end, weekdays, reason } = req.body || {};
+    if (!DAY.test(from || '') || !DAY.test(to || '') || from > to) return res.status(400).json({ error: 'Informe um período válido' });
+    if (!TIME.test(start || '') || !TIME.test(end || '') || start >= end) return res.status(400).json({ error: 'O fim precisa ser depois do início' });
+    const requested = dataRequestProfessionalId(req.body);
+    if (!requested && !tenant.canSeeClinicalData(req.access)) return res.status(400).json({ error: 'Selecione o psicólogo' });
+    const professionalId = await resolveProfessionalId(req.access, requested, 'agenda:manage');
+    if (!professionalId) return res.status(403).json({ error: 'Profissional fora da organização ou sem permissão' });
+
+    const days = [];
+    for (let day = new Date(`${from}T00:00:00.000Z`); day <= new Date(`${to}T00:00:00.000Z`); day = new Date(day.getTime() + 86400000)) {
+      if (days.length > 366) return res.status(400).json({ error: 'Bloqueie no máximo um ano por vez' });
+      if (!Array.isArray(weekdays) || !weekdays.length || weekdays.includes(day.getUTCDay())) days.push(day);
+    }
+    if (!days.length) return res.status(400).json({ error: 'Nenhum dia do período cai nos dias da semana escolhidos' });
+
+    const duration = minutesOf(end) - minutesOf(start);
+    const existing = await prisma.appointment.findMany({
+      where: { professionalId, status: { not: 'cancelled' }, date: { gte: days[0], lte: days[days.length - 1] } },
+      include: { patient: { select: { name: true } }, couple: { select: { name: true } } },
+    });
+    const taken = (day) => existing.filter((a) => a.date.getTime() === day.getTime() && isOverlapping(start, duration, a.time, a.duration));
+    const free = days.filter((day) => !taken(day).length);
+    if (free.length) {
+      await prisma.appointment.createMany({
+        data: free.map((date) => ({
+          type: 'blocked', status: 'blocked', date, time: start, duration, notes: String(reason || '').trim() || 'Bloqueado', professionalId,
+          scope: req.access.organizationId ? 'clinic' : 'private', organizationId: req.access.organizationId || null,
+        })),
+      });
+      await logAudit(req, 'appointment.blocked', 'Appointment', null, { professionalId, from, to, count: free.length });
+    }
+    res.status(201).json({
+      created: free.length,
+      conflicts: days.flatMap(taken).filter((a) => a.type !== 'blocked').map((a) => ({
+        id: a.id, date: a.date.toISOString().slice(0, 10), time: a.time, name: a.patient?.name || a.couple?.name || 'Consulta',
+      })),
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Erro ao bloquear horários', details: err.message });
+  }
+});
+
 // GET /api/consultas
 router.get('/', requireScope('private', 'clinic'), async (req, res) => {
   try {
@@ -307,6 +357,7 @@ router.post('/', requireScope('private', 'clinic'), async (req, res) => {
         return [first, ...others];
       });
 
+      await logAudit(req, 'appointment.created', 'Appointment', results[0].id, { professionalId: data.professionalId, patientId: data.patientId, count: results.length });
       return res.status(201).json(results[0]); // Return the first one as usual
     }
 
@@ -459,6 +510,7 @@ router.put('/:id', async (req, res) => {
         couple: { select: { id: true, name: true } }
       }
     });
+    await logAudit(req, 'appointment.updated', 'Appointment', existing.id, {});
     res.json(updated);
   } catch (err) {
     console.error('Erro ao atualizar consulta:', err);
@@ -557,7 +609,8 @@ router.post('/:id/reset-status', async (req, res) => {
       data: { attended: false, status: 'scheduled' },
     });
     await removeReceivableForAppointment(apt.id);
-    res.json({ message: 'Status revertido' });
+    await logAudit(req, 'appointment.reset', 'Appointment', apt.id, {});
+    res.json({ message: 'Registro desfeito' });
   } catch (err) {
     res.status(500).json({ error: 'Erro ao reverter status', details: err.message });
   }
@@ -585,6 +638,7 @@ router.post('/:id/approve', async (req, res) => {
       where: { id: apt.id },
       data: { status: 'scheduled' }
     });
+    await logAudit(req, 'appointment.approved', 'Appointment', apt.id, {});
     res.json(updated);
   } catch (err) {
     res.status(500).json({ error: 'Erro ao aprovar consulta', details: err.message });
@@ -602,6 +656,7 @@ router.post('/:id/reject', async (req, res) => {
       where: { id: apt.id },
       data: { status: 'cancelled', notes: (apt.notes ? apt.notes + ' | ' : '') + 'Rejeitado pelo profissional' }
     });
+    await logAudit(req, 'appointment.rejected', 'Appointment', apt.id, {});
     res.json(updated);
   } catch (err) {
     res.status(500).json({ error: 'Erro ao rejeitar consulta', details: err.message });
